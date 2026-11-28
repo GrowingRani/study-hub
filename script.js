@@ -4462,12 +4462,9 @@ window.openCustomMockModal = function() {
   const subjects = Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
 
-  const existingKeys = Object.keys(customMockConfig.selectedSubjects).filter(k => subjects.includes(k));
-  if (existingKeys.length === 0) {
-    subjects.slice(0, 4).forEach(sub => {
-      customMockConfig.selectedSubjects[sub] = 25;
-    });
-  }
+  Object.keys(customMockConfig.selectedSubjects).forEach(k => {
+    if (!subjects.includes(k)) delete customMockConfig.selectedSubjects[k];
+  });
 
   let modal = document.getElementById("customMockModal");
   if (!modal) {
@@ -8618,7 +8615,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj, isMB = false) {
     });
   }
 
-  // 📱 MOBILE DOUBLE-TAP TO STAR (Read Mode: Full Card | Quiz Mode: Question & Revealed Explanation Only)
+  // 📱 MOBILE DOUBLE-TAP TO STAR (Read Mode: Full Card | Quiz Mode: Full Card Once Revealed)
   if ((isRead || isQuiz) && window.innerWidth <= 768) {
     let lastTapTime = 0;
     let lastTapX = 0;
@@ -8628,8 +8625,8 @@ function buildQuestionCardDOM(q, idx, mode, stateObj, isMB = false) {
       if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
       if (e.target.closest("button")) return;
 
-      // Quiz Mode में ऑप्शंस वाले एरिया पर डबल-टैप इग्नोर करें
-      if (isQuiz && e.target.closest(`#${mode}Opts_${idx}`)) return;
+      const isQuizUnanswered = isQuiz && stateObj.answers?.[idx] === undefined && !stateObj.isFinished;
+      if (isQuizUnanswered && e.target.closest(`#${mode}Opts_${idx}`)) return;
 
       const touch = e.changedTouches[0];
       const now = Date.now();
