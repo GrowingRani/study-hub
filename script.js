@@ -7340,21 +7340,31 @@ window.fetchStudentAnalytics = async function(isSilent = false) {
     const speedTrends = [];
     const accTrends = [];
     const dailyQuestionsMap = {};
+    const dailyEfficiencyMap = {};
 
     atts.forEach(a => {
-      totalSecs += (a.time_spent_seconds || 0); 
-      nCorr += (a.total_correct || 0); 
-      nIncorr += (a.total_incorrect || 0);
+      const c = a.total_correct || 0;
+      const ic = a.total_incorrect || 0;
+      const secs = a.time_spent_seconds || 0;
+      totalSecs += secs; 
+      nCorr += c; 
+      nIncorr += ic;
 
-      const qInAttempt = (a.total_correct || 0) + (a.total_incorrect || 0);
+      const qInAttempt = c + ic;
       if (qInAttempt > 0) {
-        speedTrends.push(Math.round((a.time_spent_seconds || 0) / qInAttempt));
-        accTrends.push(Math.max(0, Math.round(((a.total_correct || 0) / qInAttempt) * 100)));
+        speedTrends.push(Math.round(secs / qInAttempt));
+        accTrends.push(Math.max(0, Math.round((c / qInAttempt) * 100)));
       }
 
       const dStr = getAttemptLocalDate(a.attempt_date);
       if (dStr && (Number(a.test_id) > 0 || Number(a.test_id) === -1 || Number(a.test_id) === -6)) {
         dailyQuestionsMap[dStr] = (dailyQuestionsMap[dStr] || 0) + qInAttempt;
+        if (!dailyEfficiencyMap[dStr]) {
+          dailyEfficiencyMap[dStr] = { qs: 0, correct: 0, secs: 0 };
+        }
+        dailyEfficiencyMap[dStr].qs += qInAttempt;
+        dailyEfficiencyMap[dStr].correct += c;
+        dailyEfficiencyMap[dStr].secs += secs;
       }
 
       const tid = String(a.test_id); 
@@ -7434,7 +7444,7 @@ window.fetchStudentAnalytics = async function(isSilent = false) {
     renderDomainCompetencyMatrix({ subStats, attemptedTests, masteredTests });
     renderAuditAndRetentionEngines({ nCorr: portfolioCorrect, nIncorr: portfolioIncorrect, totalQ: (portfolioCorrect + portfolioIncorrect) }, subStats);
     // 7. Heatmap
-    renderHeatmap(attMap);
+    renderHeatmap(attMap, dailyEfficiencyMap);
 
   } catch (err) { 
     console.error("Analytics Error:", err); 
@@ -7444,8 +7454,29 @@ window.fetchStudentAnalytics = async function(isSilent = false) {
 };
 
 
-// 🗓️ 30-DAY ATTENDANCE HEATMAP RENDERER (100% COMPLETE & AUTO-DOCK TO TODAY)
-function renderHeatmap(attMap) {
+// 🗓️ 30-DAY VOLUME × EFFICIENCY HEATMAP ENGINE (MULTIPLICATIVE OUTPUT)
+function computeDailyEfficiency(dayStat) {
+  if (!dayStat || dayStat.qs <= 0) return { effQs: 0, effPct: 0, accPct: 0, paceSec: 0 };
+  const accPct = Math.round((dayStat.correct / dayStat.qs) * 100);
+  const paceSec = dayStat.secs > 0 ? Math.round(dayStat.secs / dayStat.qs) : 0;
+
+  const accRatio = accPct / 100;
+  let paceRatio = 0.75;
+  if (paceSec > 0) {
+    if (paceSec <= 15) paceRatio = 1.0;
+    else if (paceSec >= 60) paceRatio = 0.35;
+    else paceRatio = 1.0 - ((paceSec - 15) / 45) * 0.65;
+  }
+
+  const rawQuality = (accRatio * 0.75) + (paceRatio * 0.25);
+  const effPct = Math.round(rawQuality * 100);
+  const qualityMult = 0.35 + (rawQuality * 0.75);
+  const effQs = Math.round(dayStat.qs * qualityMult);
+
+  return { effQs, effPct, accPct, paceSec };
+}
+
+function renderHeatmap(attMap, dailyEfficiencyMap = {}) {
   const container = document.getElementById("heatmapContainer"); 
   if (!container) return; 
   container.innerHTML = "";
@@ -7456,42 +7487,82 @@ function renderHeatmap(attMap) {
     tooltip.className = "custom-heatmap-tooltip"; 
     document.body.appendChild(tooltip); 
   }
+  if (!tooltip.dataset.dismissBound) {
+    tooltip.dataset.dismissBound = "1";
+    const hideTooltip = () => tooltip.classList.remove("show");
+    document.addEventListener("touchstart", (e) => {
+      if (!e.target.closest(".heatmap-cell")) hideTooltip();
+    }, { passive: true });
+    document.querySelector(".analytics-viewport")?.addEventListener("scroll", hideTooltip, { passive: true });
+    container.closest(".heatmap-scroll-wrapper")?.addEventListener("scroll", hideTooltip, { passive: true });
+  }
 
   let totalMinsMonth = 0;
   let activeDaysMonth = 0;
+  let totalQsMonth = 0;
+  let effSumMonth = 0;
+  let effDaysMonth = 0;
   const today = new Date();
 
-  // 🚀 Single-pass: Metrics calculation aur DOM cells rendering (Purana Logic 100% Intact)
   for (let i = 29; i >= 0; i--) { 
     let d = new Date(today); 
     d.setDate(d.getDate() - i);
     const dateStr = getLocalDateString(d);
     const displayDate = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const mins = attMap[dateStr] || 0;
+    const dayStat = dailyEfficiencyMap[dateStr] || { qs: 0, correct: 0, secs: 0 };
+    const { effQs, effPct, accPct, paceSec } = computeDailyEfficiency(dayStat);
 
-    if (mins > 0) {
+    if (mins > 0 || dayStat.qs > 0) {
       totalMinsMonth += mins;
       activeDaysMonth++;
+    }
+    if (dayStat.qs > 0) {
+      totalQsMonth += dayStat.qs;
+      effSumMonth += effPct;
+      effDaysMonth++;
     }
 
     const cell = document.createElement("div"); 
     cell.className = "heatmap-cell";
-    if (mins > 90) cell.classList.add("hm-lvl-4"); 
-    else if (mins > 45) cell.classList.add("hm-lvl-3"); 
-    else if (mins > 15) cell.classList.add("hm-lvl-2"); 
-    else if (mins > 0) cell.classList.add("hm-lvl-1"); 
-    else cell.classList.add("absent"); 
+    if (dayStat.qs > 0) {
+      if (effQs >= 370) cell.classList.add("hm-lvl-5");
+      else if (effQs >= 265) cell.classList.add("hm-lvl-4");
+      else if (effQs >= 165) cell.classList.add("hm-lvl-3");
+      else if (effQs >= 75) cell.classList.add("hm-lvl-2");
+      else cell.classList.add("hm-lvl-1");
+    } else if (mins > 0) {
+      cell.classList.add("hm-lvl-1");
+    } else {
+      cell.classList.add("absent");
+    }
     
-    cell.onmouseenter = () => {
+    const showCellTooltip = () => {
       const h = Math.floor(mins / 60), rm = mins % 60;
-      tooltip.innerHTML = `
-        <div style="font-weight:700; color:var(--text-muted); font-size:10px; margin-bottom:2px; letter-spacing:0.3px;">${displayDate}</div>
-        <div style="font-size:12.5px; font-family:var(--font-mono); font-weight:800; color:${mins > 45 ? 'var(--success)' : (mins > 0 ? 'var(--tcs-blue-accent)' : 'var(--text-muted)')};">⏱️ ${mins === 0 ? 'No activity' : (h > 0 ? `${h}h ${rm}m` : `${rm} mins`)}</div>
-      `;
+      const timeLabel = mins === 0 ? "0m" : (h > 0 ? `${h}h ${rm}m` : `${rm}m`);
+
+      if (dayStat.qs > 0) {
+        const effColor = effQs >= 370 ? "var(--success)" : (effQs >= 165 ? "var(--tcs-blue-accent)" : "var(--warning-dark)");
+        tooltip.innerHTML = `
+          <div class="hm-tip-date">${displayDate}</div>
+          <div class="hm-tip-main" style="color:${effColor};">⚡ ${dayStat.qs} Qs • ${effPct}% Eff</div>
+          <div class="hm-tip-sub">${accPct}% Acc • ${paceSec > 0 ? `${paceSec}s/Q` : "--"} • ${timeLabel}</div>
+        `;
+      } else if (mins > 0) {
+        tooltip.innerHTML = `
+          <div class="hm-tip-date">${displayDate}</div>
+          <div class="hm-tip-main" style="color:var(--tcs-blue-accent);">📖 Study • ${timeLabel}</div>
+        `;
+      } else {
+        tooltip.innerHTML = `
+          <div class="hm-tip-date">${displayDate}</div>
+          <div class="hm-tip-main" style="color:var(--text-muted); font-weight:700;">No activity</div>
+        `;
+      }
       tooltip.classList.add("show"); 
       
       const r = cell.getBoundingClientRect(); 
-      const tipWidth = tooltip.offsetWidth || 135;
+      const tipWidth = tooltip.offsetWidth || 140;
       const tipHeight = tooltip.offsetHeight || 42;
       const halfTip = tipWidth / 2;
       
@@ -7506,16 +7577,21 @@ function renderHeatmap(attMap) {
       tooltip.style.top = `${idealTop}px`; 
       tooltip.style.transform = `translate(-50%, 0)`;
     };
+
+    cell.onmouseenter = showCellTooltip;
+    cell.onclick = showCellTooltip;
     cell.onmouseleave = () => tooltip.classList.remove("show");
     container.appendChild(cell);
   }
 
-  // Monthly Stats Header Strip Update (Same as before)
   const statsStrip = document.getElementById("heatmapStatsStrip");
   if (statsStrip) {
     const h = Math.floor(totalMinsMonth / 60);
     const m = totalMinsMonth % 60;
-    statsStrip.innerText = `${h}h ${m}m Active • ${activeDaysMonth}/30 Days Logged`;
+    const avgEff = effDaysMonth > 0 ? Math.round(effSumMonth / effDaysMonth) : 0;
+    statsStrip.innerText = effDaysMonth > 0
+      ? `${activeDaysMonth}/30 Days • ${totalQsMonth} Qs • Avg ${avgEff}% Eff`
+      : `${h}h ${m}m Active • ${activeDaysMonth}/30 Days Logged`;
   }
 
   // 🚀 ONLY ADDITION: Page load par scroll bar right edge (Today) par dock rahega
