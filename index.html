@@ -981,11 +981,16 @@
           <div class="q-meta-left" style="display: flex; align-items: center; gap: 8px;">
             <span class="q-index-tag">Q.<span id="qDisplayNumber">1</span><span class="q-total-tag" id="qTotalNumber"></span></span>
             <span class="marking-scheme"><span class="hide-on-mobile">Marks: </span><span class="mark-positive">+2.00</span> | <span class="mark-negative">-0.50</span></span>
+            <span id="sprintReadBufferTag" class="sprint-buffer-tag" style="display: none;">+0s Read</span>
           </div>
           <div class="mobile-exam-controls" style="display: none;">
             <span class="m-timer" id="mobileTimerDisplay">15:00</span>
             <button type="button" id="btnMobilePalette" class="btn-mobile-palette">▦ Palette</button>
           </div>
+        </div>
+
+        <div id="sprintTimerTrack" class="sprint-timer-track" style="display: none;">
+          <div id="sprintTimerFill" class="sprint-timer-fill"></div>
         </div>
 
         <div class="q-scroll-area">
@@ -1142,6 +1147,12 @@
             <p class="briefing-mode-desc">Timed mock with negative marking (+2.00 / -0.50), question palette, and official scorecard.</p>
           </div>
           <div class="briefing-mode-action">
+            <div class="sprint-pill-group" id="sprintPillGroup" role="group" aria-label="Per-Question Sprint Timer" onclick="event.stopPropagation()">
+              <button type="button" class="sprint-opt-pill active" data-sprint="0" onclick="setSprintTimerSetting(0)">Off</button>
+              <button type="button" class="sprint-opt-pill" data-sprint="15" onclick="setSprintTimerSetting(15)">15s</button>
+              <button type="button" class="sprint-opt-pill" data-sprint="20" onclick="setSprintTimerSetting(20)">20s</button>
+              <button type="button" class="sprint-opt-pill" data-sprint="30" onclick="setSprintTimerSetting(30)">30s</button>
+            </div>
             <span class="btn-launch-mode btn-mode-exam">Launch Exam ➔</span>
           </div>
         </div>

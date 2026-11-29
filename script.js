@@ -104,14 +104,22 @@ function mountExamSession(testMeta, questionsList, sectionName = "General") {
   isExamFinished = false;
   switchView("viewExam", true);
 
+  const sprintSecs = Number(selectedSprintSeconds) || 0;
+  examStartTimestamp = Date.now();
   activeTest = {
     id: testMeta.id,
     title: testMeta.title || "Assessment",
     subject: testMeta.subject || activeSubject || "General Studies",
     topic: testMeta.topic || "",
     sections: Array.isArray(testMeta.sections) ? testMeta.sections : null,
-    total_duration_minutes: testMeta.total_duration_minutes || 15
+    total_duration_minutes: testMeta.total_duration_minutes || 15,
+    sprintSeconds: sprintSecs
   };
+
+  const timerLabelEl = document.querySelector(".industrial-timer-box .timer-label");
+  if (timerLabelEl) timerLabelEl.innerText = sprintSecs > 0 ? "Question Timer" : "Time Remaining";
+  const sprintTrackEl = document.getElementById("sprintTimerTrack");
+  if (sprintTrackEl) sprintTrackEl.style.display = sprintSecs > 0 ? "block" : "none";
 
   // DOM Header & Title Telemetry
   const examTitleEl = document.getElementById("examTitle");
@@ -146,7 +154,7 @@ function mountExamSession(testMeta, questionsList, sectionName = "General") {
   if (qTotalInitEl) qTotalInitEl.innerText = ` / ${questionsList.length}`;
 
   testQuestions.forEach((q, idx) => {
-    userResponses[idx] = { selected: null, status: idx === 0 ? 1 : 0, timeSpent: 0 };
+    userResponses[idx] = { selected: null, status: idx === 0 ? 1 : 0 };
   });
 
   renderQuestion(0);
@@ -248,15 +256,35 @@ let customMockConfig = {
   orderMode: "mixed"
 };
 
-// 🚀 PRE-FLIGHT MISSION BRIEFING & SHUFFLE STATE (DEFAULT: ON)
+// 🚀 PRE-FLIGHT MISSION BRIEFING, SHUFFLE & SPRINT STATE (DEFAULT: OFF)
 let activeBriefingTestId = null;
 let activeMistakeChunkIndex = 0;
 let isShuffleEnabled = true;
+let selectedSprintSeconds = 0;
+let sprintQuestionMaxSeconds = 0;
+let examStartTimestamp = 0;
+
+window.setSprintTimerSetting = function(secs) {
+  selectedSprintSeconds = [0, 15, 20, 30].includes(Number(secs)) ? Number(secs) : 0;
+  document.querySelectorAll("#sprintPillGroup .sprint-opt-pill").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.getAttribute("data-sprint")) === selectedSprintSeconds);
+  });
+};
+
+function getSprintQuestionDuration(q, baseSeconds) {
+  const base = Number(baseSeconds) || 0;
+  if (base <= 0 || !q) return { totalSeconds: 0, bufferSeconds: 0 };
+  const qText = getLocalizedText(q.content);
+  const optsText = (q.options || []).map(o => getLocalizedText({ en: o.en || o.text, hi: o.hi })).join(" ");
+  const wordCount = `${qText} ${optsText}`.trim().split(/\s+/).filter(Boolean).length;
+  const extraWords = Math.max(0, wordCount - 15);
+  const bufferSeconds = Math.min(15, Math.floor(extraWords / 12));
+  return { totalSeconds: base + bufferSeconds, bufferSeconds };
+}
 
 // 🚀 IN-MEMORY CACHE & O(1) INDEXES (PREVENTS DUPLICATE RPC & LINEAR SCANS)
 let cachedBoosterPool = null;
 let lastBoosterFetchTime = 0;
-let hasLoadedWeakQuestions = false;
 let catalogMap = new Map();
 let attemptsByTestMap = new Map();
 let _attemptHistoryPromise = null;
@@ -281,8 +309,8 @@ let cachedWeeklyContext = null;
 // 🔥 STATE FOR QUIZ & READ MODES
 let activePracticeMode = "read"; // 🚀 Formally declared active practice mode state
 let currentPracticeContext = null; // { type: 'test', id: 12 } ya { type: 'booster' } ya { type: 'mistake_bank' }
-let localQuizState = { answers: {}, starred: new Set(), isFinished: false, filter: "all" };
-let localReadState = { starred: new Set(), filter: "all" };
+let localQuizState = { answers: {}, isFinished: false, filter: "all" };
+let localReadState = { filter: "all" };
 
 // 🗂️ STATE FOR 3D SPATIAL LEITNER FLASHCARDS
 let flashcardDeck = [];
@@ -586,7 +614,8 @@ const OVERLAYS = [
   }
 
   const submitModal = document.getElementById('submitModalContainer');
-  if (submitModal && isVisible('submitModalContainer') && submitModal.innerHTML !== "") { 
+  const isSprintLockedSummary = activeTest?.sprintSeconds > 0 && Object.values(userResponses || {}).every(r => r.locked);
+  if (submitModal && isVisible('submitModalContainer') && submitModal.innerHTML !== "" && !isSprintLockedSummary) { 
     closeExamModal(); 
     closedSomething = true; 
   }
@@ -869,11 +898,15 @@ function setupMobileExamGestures() {
       if (diffX < 0) {
         // Swipe Left -> Next Question
         if (currentIndex + 1 < testQuestions.length) {
+          if (activeTest?.sprintSeconds > 0 && userResponses[currentIndex]) {
+            userResponses[currentIndex].status = (userResponses[currentIndex].selected !== null) ? 2 : 1;
+            userResponses[currentIndex].locked = true;
+          }
           renderQuestion(currentIndex + 1);
         }
       } else {
-        // Swipe Right -> Previous Question
-        if (currentIndex - 1 >= 0) {
+        // Swipe Right -> Previous Question (Blocked if locked in Sprint Mode)
+        if (currentIndex - 1 >= 0 && !(activeTest?.sprintSeconds > 0 && userResponses[currentIndex - 1]?.locked)) {
           renderQuestion(currentIndex - 1);
         }
       }
@@ -1195,11 +1228,11 @@ function setupAppEvents() {
     if (document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
   });
 
-  document.getElementById("btnSaveNext")?.addEventListener("click", () => { if (!userResponses[currentIndex]) return; userResponses[currentIndex].status = (userResponses[currentIndex].selected !== null) ? 2 : 1; advanceNextQuestion(); });
-  document.getElementById("btnMarkReview")?.addEventListener("click", () => { if (!userResponses[currentIndex]) return; userResponses[currentIndex].status = (userResponses[currentIndex].selected !== null) ? 4 : 3; advanceNextQuestion(); });
-  document.getElementById("btnClear")?.addEventListener("click", () => { if (!userResponses[currentIndex]) return; userResponses[currentIndex].selected = null; userResponses[currentIndex].status = 1; renderQuestion(currentIndex); });
+  document.getElementById("btnSaveNext")?.addEventListener("click", () => { if (!userResponses[currentIndex]) return; userResponses[currentIndex].status = (userResponses[currentIndex].selected !== null) ? 2 : 1; if (activeTest?.sprintSeconds > 0) userResponses[currentIndex].locked = true; advanceNextQuestion(); });
+  document.getElementById("btnMarkReview")?.addEventListener("click", () => { if (!userResponses[currentIndex]) return; userResponses[currentIndex].status = (userResponses[currentIndex].selected !== null) ? 4 : 3; if (activeTest?.sprintSeconds > 0) userResponses[currentIndex].locked = true; advanceNextQuestion(); });
+  document.getElementById("btnClear")?.addEventListener("click", () => { if (!userResponses[currentIndex]) return; userResponses[currentIndex].selected = null; userResponses[currentIndex].status = 1; renderQuestion(currentIndex, false); });
   document.getElementById("btnSubmit")?.addEventListener("click", () => showExamSummaryModal());
-  document.getElementById("langSwitch")?.addEventListener("change", (e) => { currentLang = e.target.value; if (document.getElementById("viewExam")?.style.display === "flex") renderQuestion(currentIndex); });
+  document.getElementById("langSwitch")?.addEventListener("change", (e) => { currentLang = e.target.value; if (document.getElementById("viewExam")?.style.display === "flex") renderQuestion(currentIndex, false); });
   document.getElementById("btnMobilePalette")?.addEventListener("click", (e) => { 
     e.stopPropagation(); 
     const p = document.querySelector(".tcs-side-panel"), ov = document.getElementById("paletteOverlay"), isOpen = p?.classList.contains("open"); 
@@ -1627,6 +1660,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
   syncCanonicalModeIcons();
   const shufToggle = document.getElementById("toggleShuffleMode");
   if (shufToggle) shufToggle.checked = isShuffleEnabled;
+  setSprintTimerSetting(selectedSprintSeconds);
   const examTagEl = modal.querySelector(".briefing-mode-card.mode-exam .briefing-mode-tag");
   if (examTagEl && testId !== -1) {
     examTagEl.innerText = isSun ? "SUNDAY PROTOCOL" : "TCS SIMULATION";
@@ -4204,14 +4238,12 @@ async function fetchWeakQuestions() {
       const { data: fresh } = await supabaseClient.from('questions').select('id, content, options, correct_answer, explanation').in('id', qIds);
       if (fresh) { 
         userWeakQuestions = weakQs.map(wq => ({ ...wq, question_data: fresh.find(f => String(f.id) === String(wq.question_id)) || wq.question_data })); 
-        hasLoadedWeakQuestions = true;
         cachedBoosterPool = null;
         lastBoosterFetchTime = 0;
         return; 
       }
     }
     userWeakQuestions = weakQs;
-    hasLoadedWeakQuestions = true;
     cachedBoosterPool = null;
     lastBoosterFetchTime = 0;
   } catch (err) { 
@@ -6057,16 +6089,56 @@ window.executeAbortExam = function() {
   closeAbortExamModal(); 
   if (timerInterval) clearInterval(timerInterval); 
   isExamFinished = true; 
+  setSprintTimerSetting(0);
   userResponses = {};
   activeTest = null;
   history.back(); 
 };
 
-function renderQuestion(index) {
-  if (!testQuestions[index]) return; 
+function updateExamTimerDisplay() {
+  const f = `${String(Math.floor(timeRemaining / 60)).padStart(2, "0")}:${String(timeRemaining % 60).padStart(2, "0")}`;
+  const dEl = document.getElementById("timerDisplay");
+  if (dEl) dEl.innerText = f;
+  const mEl = document.getElementById("mobileTimerDisplay");
+  if (mEl) mEl.innerText = f;
+
+  if (activeTest?.sprintSeconds > 0 && sprintQuestionMaxSeconds > 0) {
+    const fill = document.getElementById("sprintTimerFill");
+    if (fill) {
+      const pct = Math.max(0, Math.min(100, (timeRemaining / sprintQuestionMaxSeconds) * 100));
+      fill.style.width = `${pct}%`;
+      fill.classList.toggle("sprint-warn", pct <= 45 && pct > 25);
+      fill.classList.toggle("sprint-danger", pct <= 25);
+    }
+  }
+}
+
+function renderQuestion(index, resetSprintTimer = true) {
+  if (!testQuestions[index]) return;
+  if (activeTest?.sprintSeconds > 0 && userResponses[index]?.locked) return;
   currentIndex = index;
   const q = testQuestions[index], st = userResponses[index]; 
   if (st.status === 0) st.status = 1;
+
+  const bufTag = document.getElementById("sprintReadBufferTag");
+  if (activeTest?.sprintSeconds > 0) {
+    const dur = getSprintQuestionDuration(q, activeTest.sprintSeconds);
+    if (resetSprintTimer) {
+      sprintQuestionMaxSeconds = dur.totalSeconds;
+      timeRemaining = dur.totalSeconds;
+    }
+    if (bufTag) {
+      if (dur.bufferSeconds > 0) {
+        bufTag.innerText = `+${dur.bufferSeconds}s Read`;
+        bufTag.style.display = "inline-flex";
+      } else {
+        bufTag.style.display = "none";
+      }
+    }
+    updateExamTimerDisplay();
+  } else if (bufTag) {
+    bufTag.style.display = "none";
+  }
   const pLine = document.getElementById("examProgressLine"); 
   if (pLine) pLine.style.width = `${((index + 1) / testQuestions.length) * 100}%`;
   if (activeTest?.id === -6 && q.subject) {
@@ -6115,6 +6187,11 @@ function renderQuestion(index) {
 function advanceNextQuestion() {
   if (currentIndex + 1 < testQuestions.length) {
     renderQuestion(currentIndex + 1);
+  } else if (activeTest?.sprintSeconds > 0) {
+    if (timerInterval) clearInterval(timerInterval);
+    renderPaletteGrid();
+    updateStatusMatrix();
+    showExamSummaryModal();
   } else {
     renderPaletteGrid(); 
     updateStatusMatrix(); 
@@ -6144,21 +6221,31 @@ function updateStatusMatrix() {
 
 function startExamTimer() {
   if (timerInterval) clearInterval(timerInterval);
-  const up = () => { 
-    const f = `${String(Math.floor(timeRemaining / 60)).padStart(2, "0")}:${String(timeRemaining % 60).padStart(2, "0")}`; 
-    document.getElementById("timerDisplay").innerText = f; 
-    const m = document.getElementById("mobileTimerDisplay"); 
-    if (m) m.innerText = f; 
-  };
-  up(); 
+  updateExamTimerDisplay(); 
   timerInterval = setInterval(() => { 
-    if (timeRemaining <= 0) { 
+    if (timeRemaining <= 0) {
+      if (activeTest?.sprintSeconds > 0) {
+        const resp = userResponses[currentIndex];
+        if (resp) {
+          resp.status = (resp.selected !== null) ? (resp.status === 4 ? 4 : 2) : 1;
+          resp.locked = true;
+        }
+        if (currentIndex + 1 < testQuestions.length) {
+          renderQuestion(currentIndex + 1);
+        } else {
+          clearInterval(timerInterval);
+          renderPaletteGrid();
+          updateStatusMatrix();
+          showExamSummaryModal();
+        }
+        return;
+      }
       clearInterval(timerInterval); 
       showExamSummaryModal(); 
       return; 
     } 
     timeRemaining--; 
-    up(); 
+    updateExamTimerDisplay(); 
   }, 1000);
 }
 
@@ -6176,6 +6263,7 @@ window.showExamSummaryModal = function() {
     else if (r.status === 3) rev++; 
     else if (r.status === 4) aRev++; 
   });
+  const isSprintDone = activeTest?.sprintSeconds > 0 && Object.values(userResponses).every(r => r.locked);
   let modal = document.getElementById("submitModalContainer");
   if (!modal) { 
     modal = document.createElement("div"); 
@@ -6186,8 +6274,9 @@ window.showExamSummaryModal = function() {
   modal.style.setProperty("display", "flex", "important");
   modal.innerHTML = `
     <div class="tcs-modal-box">
-      <div class="tcs-modal-header">Exam Final Summary</div>
+      <div class="tcs-modal-header">${isSprintDone ? `Sprint Completed (${activeTest.sprintSeconds}s/Q)` : "Exam Final Summary"}</div>
       <div class="tcs-modal-body">
+        ${activeTest?.sprintSeconds > 0 ? `<div style="font-size:11.5px; color:var(--tcs-blue-accent); background:var(--tcs-blue-bg-subtle); border:1px solid var(--tcs-blue-border-subtle); padding:7px 10px; border-radius:6px; text-align:center; font-weight:700; margin-bottom:12px;">⚡ Sprint Mode Active • Mistake Vault Shielded</div>` : ""}
         <table class="modal-summary-table">
           <thead><tr><th>Status Category</th><th>Total Count</th></tr></thead>
           <tbody>
@@ -6201,7 +6290,7 @@ window.showExamSummaryModal = function() {
         </table>
       </div>
       <div class="tcs-modal-footer">
-        <button type="button" class="tcs-btn btn-secondary" onclick="closeExamModal()">Back to Exam</button>
+        ${isSprintDone ? "" : `<button type="button" class="tcs-btn btn-secondary" onclick="closeExamModal()">Back to Exam</button>`}
         <button type="button" class="tcs-btn btn-submit" id="btnConfirmSubmit" onclick="confirmAndFinishExam()">Confirm & Submit</button>
       </div>
     </div>`;
@@ -6234,9 +6323,13 @@ function renderScorecard() {
     }
   });
 
+  const isSprintSession = Boolean(activeTest?.sprintSeconds > 0);
+  setSprintTimerSetting(0);
   const actuallyAttemptedThisExam = correct + incorrect;
   const score = (correct * 2.00) - (incorrect * 0.50);
-  const tSecs = Math.max(0, ((activeTest.total_duration_minutes || 15) * 60) - timeRemaining);
+  const tSecs = isSprintSession
+    ? Math.max(1, Math.round((Date.now() - examStartTimestamp) / 1000))
+    : Math.max(0, ((activeTest.total_duration_minutes || 15) * 60) - timeRemaining);
   const tMins = Math.ceil(tSecs / 60);
   const nowIso = new Date().toISOString();
 
@@ -6333,6 +6426,7 @@ function renderScorecard() {
             <tr><td>Accuracy</td><td>${actuallyAttemptedThisExam > 0 ? (((correct / actuallyAttemptedThisExam) * 100).toFixed(1)) : 0}%</td></tr>
           </tbody>
         </table>
+        ${isSprintSession ? `<div style="font-size:11px; color:var(--tcs-blue-accent); background:var(--tcs-blue-bg-subtle); border:1px solid var(--tcs-blue-border-subtle); padding:6px 10px; border-radius:6px; text-align:center; font-weight:700; margin-bottom:6px;">⚡ Sprint Mode (${activeTest.sprintSeconds}s/Q) • Mistake Vault Shielded</div>` : ""}
         <div id="syncStatusMsg" style="font-size:12px; color:var(--tcs-blue-accent); text-align:center; font-weight:600; margin-top:8px;">Syncing results to database...</div>
       </div>
       <div class="tcs-modal-footer">
@@ -6417,7 +6511,7 @@ function renderScorecard() {
       if (att) await supabaseClient.from("daily_attendance").update({ total_minutes_spent: att.total_minutes_spent + tMins }).eq("id", att.id);
       else await supabaseClient.from("daily_attendance").insert({ student_roll: currentCandidate.roll_number, study_date: today, total_minutes_spent: tMins });
 
-      if (activeTest.id !== -4 && activeTest.id !== -5 && statsPayload.length) await syncMistakeBank(statsPayload);
+      if (activeTest.id !== -4 && activeTest.id !== -5 && !isSprintSession && statsPayload.length) await syncMistakeBank(statsPayload);
     } catch (e) { 
       console.error("Score Sync Error:", e); 
       const sMsg = document.getElementById("syncStatusMsg"); 
@@ -6543,7 +6637,6 @@ function renderSolutionsUI() {
   // 3. Mock State for Universal Card Builder
   const mockReviewState = {
     answers: userResponses,
-    starred: new Set(),
     isFinished: true
   };
 
@@ -6561,7 +6654,7 @@ function renderSolutionsUI() {
     if (currentSolutionsFilter === 'priority' && !(isWrong || isSkipped || isMarked)) return;
 
     visibleCount++;
-    const card = buildQuestionCardDOM(q, idx, 'review', mockReviewState, false);
+    const card = buildQuestionCardDOM(q, idx, 'review', mockReviewState);
     container.appendChild(card);
   });
 
@@ -6608,7 +6701,12 @@ function renderPaletteGrid() {
     else if (st === 2) btn.classList.add("answered"); 
     else if (st === 3) btn.classList.add("review"); 
     else if (st === 4) btn.classList.add("ans-review");
-    btn.onclick = () => renderQuestion(idx); 
+    if (activeTest?.sprintSeconds > 0 && userResponses[idx].locked) {
+      btn.classList.add("locked-q");
+      btn.title = "Locked in Sprint Mode";
+    } else {
+      btn.onclick = () => renderQuestion(idx);
+    }
     grid.appendChild(btn);
   });
 }
@@ -7016,7 +7114,6 @@ function renderDomainCompetencyMatrix(matrixData) {
     : `<strong>⚠️ Priority Focus:</strong> Attempt diagnostic assessments to flag weaker domains.`;
 
   // 3. Grid Viewport (Batched DOM Build)
-  const isMobileViewport = window.innerWidth <= 768;
   const subList = Array.from(new Set(catalogData.map(c => (c.subject || "").trim()).filter(Boolean))).map(s => {
     const st = subStats[s] || { earned: 0, max: 0, sets: 0 }; 
     return { subject: s, pct: st.max > 0 ? Math.max(0, Math.round((st.earned / st.max) * 100)) : 0 };
@@ -7832,7 +7929,7 @@ function renderReadUI() {
   practiceQuestions.forEach((q, idx) => {
     if (localReadState.filter === 'starred' && !isQuestionStarred(q.id)) return;
     renderedCount++;
-    frag.appendChild(buildQuestionCardDOM(q, idx, 'read', localReadState, false));
+    frag.appendChild(buildQuestionCardDOM(q, idx, 'read', localReadState));
   });
   container.appendChild(frag);
 
@@ -7988,7 +8085,7 @@ function renderQuizUI() {
     }
 
     // 🚀 USE UNIVERSAL CARD BUILDER
-    quizFrag.appendChild(buildQuestionCardDOM(q, idx, 'quiz', localQuizState, isMB));
+    quizFrag.appendChild(buildQuestionCardDOM(q, idx, 'quiz', localQuizState));
   });
   container.appendChild(quizFrag);
 
@@ -8038,8 +8135,8 @@ window.toggleQuestionStar = async function(mode, idx, showBurst = false) {
       created_at: new Date().toISOString()
     };
     userStarredQuestions = [
-      record,
-      ...(userStarredQuestions || []).filter(s => String(s.question_id) !== qIdStr)
+      ...(userStarredQuestions || []).filter(s => String(s.question_id) !== qIdStr),
+      record
     ];
   } else {
     userStarredQuestionIdSet.delete(qIdStr);
@@ -8182,7 +8279,7 @@ window.triggerQuizRetake = function() {
 
   setTimeout(() => {
     // State Clean Reset
-    localQuizState = { answers: {}, starred: new Set(), isFinished: false, filter: "all" };
+    localQuizState = { answers: {}, isFinished: false, filter: "all" };
 
     if (isShuffleEnabled) {
       practiceQuestions = shuffleArray(practiceQuestions);
@@ -8488,10 +8585,10 @@ window.setPracticeMode = function(modeKey) {
   updatePracticeModeHeader(modeTitles[targetMode] || "Practice", targetMode);
 
   if (targetMode === "read") {
-    localReadState = { starred: new Set(), filter: "all" };
+    localReadState = { filter: "all" };
     renderReadUI();
   } else if (targetMode === "quiz") {
-    localQuizState = { answers: {}, starred: new Set(), isFinished: false, filter: "all" };
+    localQuizState = { answers: {}, isFinished: false, filter: "all" };
     renderQuizUI();
   } else if (targetMode === "flashcards") {
     flashcardDeck = (practiceQuestions && practiceQuestions.length) ? [...practiceQuestions] : [];
@@ -8581,7 +8678,7 @@ window.switchActivePracticeMode = function(targetMode) {
 
 
 // 🚀 UNIVERSAL QUESTION CARD BUILDER (ZERO-REDUNDANCY & REVIEW-SAFE)
-function buildQuestionCardDOM(q, idx, mode, stateObj, isMB = false) {
+function buildQuestionCardDOM(q, idx, mode, stateObj) {
   const isSt = isQuestionStarred(q.id);
   let badgeHtml = '';
   let oHtml = '';
@@ -8857,7 +8954,7 @@ async function fetchUserStarredQuestions() {
       .from("starred_questions")
       .select("*")
       .eq("student_roll", roll)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: true });
     if (!error && Array.isArray(data)) {
       userStarredQuestions = data;
       userStarredQuestionIdSet = new Set(data.map(s => String(s.question_id)));
