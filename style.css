@@ -32,9 +32,9 @@ body.dark-theme {
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3); --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.3); --shadow-lg: 0 25px 60px rgba(0, 0, 0, 0.85);
 }
 
-/* SUNDAY REVISION PROTOCOL (GOLDEN AMBER THEME OVERRIDE) */
-body.sunday-mode { --tcs-blue-header: #b45309; --tcs-blue-accent: #d97706; --tcs-blue-accent-hover: #b45309; --tcs-blue-bg-subtle: rgba(245, 158, 11, 0.12); --tcs-blue-border-subtle: rgba(245, 158, 11, 0.35); }
-body.dark-theme.sunday-mode { --tcs-blue-header: #fbbf24; --tcs-blue-accent: #f59e0b; --tcs-blue-accent-hover: #d97706; --tcs-blue-bg-subtle: rgba(245, 158, 11, 0.16); --tcs-blue-border-subtle: rgba(245, 158, 11, 0.45); }
+/* SUNDAY REVISION PROTOCOL (ROYAL INDIGO THEME OVERRIDE) */
+body.sunday-mode { --tcs-blue-header: #4338ca; --tcs-blue-accent: #4f46e5; --tcs-blue-accent-hover: #4338ca; --tcs-blue-bg-subtle: rgba(79, 70, 229, 0.10); --tcs-blue-border-subtle: rgba(79, 70, 229, 0.28); }
+body.dark-theme.sunday-mode { --tcs-blue-header: #a5b4fc; --tcs-blue-accent: #818cf8; --tcs-blue-accent-hover: #6366f1; --tcs-blue-bg-subtle: rgba(129, 140, 248, 0.14); --tcs-blue-border-subtle: rgba(129, 140, 248, 0.34); }
 
 /* 🎨 UNIFIED 4-MODE SEMANTIC TOKENS (EXAM MODE AUTO-ADAPTS TO MON-SAT / SUNDAY THEME) */
 :root {
