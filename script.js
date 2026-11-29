@@ -5852,64 +5852,130 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
   const scopeLabel = isTopicScoped ? activeStarredTopicFilter : (activeStarredTopicFilter !== "all" ? activeStarredTopicFilter : activeSubject);
   const deckTitle = totalChunks > 1 ? `${scopeLabel} Starred - Set ${setNum}` : `${scopeLabel} Starred Questions`;
   const virtualTestId = isTopicScoped ? -5 : -4;
+  const isExamMode = mode === "exam";
 
-  const missingIds = targetMetaList.map(m => String(m.question_id)).filter(id => !_questionHydrationCache.has(id));
-  if (missingIds.length > 0) {
-    const { data: freshRows, error } = await supabaseClient
-      .from("questions")
-      .select("id, content, options, correct_answer, explanation")
-      .in("id", missingIds);
-    if (error) {
-      return showAppNoticeModal("Sync Error", "Could Not Load Starred Questions", error.message, "⚠️", "Dismiss");
-    }
-    (freshRows || []).forEach(row => _questionHydrationCache.set(String(row.id), row));
-  }
-
-  let qList = targetMetaList.map((meta, i) => {
-    const qData = _questionHydrationCache.get(String(meta.question_id));
-    if (!qData) return null;
-    const opts = parseQuestionOptions(qData.options);
-    return {
-      qNum: i + 1,
-      id: String(qData.id),
-      subject: meta.subject || activeSubject,
-      topic: meta.topic || activeStarredTopicFilter,
-      testId: meta.test_id || "",
-      testTitle: meta.test_title || "",
-      content: qData.content,
-      options: opts,
-      correctAnswer: getNormalizedCorrectAnswerId(qData.correct_answer, opts),
-      explanation: qData.explanation
-    };
-  }).filter(Boolean);
-
-  if (!qList.length) {
-    return showAppNoticeModal("Notice", "Questions Unavailable", "These starred questions were removed or updated in the master bank.", "⚠️", "Dismiss");
-  }
-
-  if (isShuffleEnabled) {
-    qList = shuffleArray(qList);
-    qList.forEach((q, idx) => { q.qNum = idx + 1; });
-  }
-
-  const qCount = qList.length;
-  if (mode === "exam") {
-    mountExamSession({
-      id: virtualTestId,
-      title: deckTitle,
-      subject: activeSubject,
-      topic: isTopicScoped ? activeStarredTopicFilter : "",
-      total_duration_minutes: Math.max(3, Math.ceil(qCount * 0.6))
-    }, qList, "Starred Revision");
+  // 1. Turant Target Screen khol kar Quantum Loader dikhayein
+  if (isExamMode) {
+    isExamFinished = false;
+    switchView("viewExam", true);
+    const pLine = document.getElementById("examProgressLine");
+    const cBox = document.getElementById("questionContent");
+    const optBox = document.getElementById("optionsContainer");
+    const rEl = document.getElementById("examCandidateRoll");
+    if (pLine) pLine.style.width = "0%";
+    if (cBox) cBox.innerText = "Configuring starred assessment runtime...";
+    if (optBox) optBox.innerHTML = "";
+    if (rEl) rEl.innerText = currentCandidate?.roll_number || "---";
   } else {
     currentPracticeContext = { type: "starred_bank", isTopicScoped };
-    practiceQuestions = qList;
+    switchView("viewPractice", true);
+    document.getElementById("readFixedFilterBar")?.classList.remove("show-dock");
+
+    const container = document.getElementById("practiceContainer");
     const tEl = document.getElementById("practiceSetTitle");
     const subEl = document.getElementById("practiceMetaSub");
-    if (tEl) { tEl.innerText = deckTitle; tEl.title = deckTitle; }
-    if (subEl) { subEl.innerText = `${activeSubject} • ${qCount} Starred (Set ${setNum} of ${totalChunks})`; }
-    switchView("viewPractice", true);
-    window.setPracticeMode(mode);
+    if (tEl) {
+      tEl.innerText = "Connecting to Exam Node...";
+      tEl.title = "Connecting...";
+    }
+    if (subEl) {
+      subEl.innerText = "Compiling starred question matrix...";
+    }
+    if (container) {
+      container.innerHTML = `
+        <div class="practice-loader-card">
+          <div class="quantum-loader-sphere">
+            <div class="quantum-ring ring-1"></div>
+            <div class="quantum-ring ring-2"></div>
+            <div class="quantum-core"></div>
+          </div>
+          <div class="loader-status-text">INITIALIZING STARRED ENGINE</div>
+          <div class="loader-status-sub">Compiling high-yield starred deck & telemetry...</div>
+          <div class="loader-progress-track">
+            <div class="loader-progress-shimmer"></div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  try {
+    const loadStartTime = Date.now();
+    const missingIds = targetMetaList.map(m => String(m.question_id)).filter(id => !_questionHydrationCache.has(id));
+    if (missingIds.length > 0) {
+      const { data: freshRows, error } = await supabaseClient
+        .from("questions")
+        .select("id, content, options, correct_answer, explanation")
+        .in("id", missingIds);
+      if (error) throw error;
+      (freshRows || []).forEach(row => _questionHydrationCache.set(String(row.id), row));
+    }
+
+    // Cached state mein bhi smooth 240ms loader transition rakhein
+    const elapsed = Date.now() - loadStartTime;
+    if (elapsed < 240) {
+      await new Promise(resolve => setTimeout(resolve, 240 - elapsed));
+    }
+
+    let qList = targetMetaList.map((meta, i) => {
+      const qData = _questionHydrationCache.get(String(meta.question_id));
+      if (!qData) return null;
+      const opts = parseQuestionOptions(qData.options);
+      return {
+        qNum: i + 1,
+        id: String(qData.id),
+        subject: meta.subject || activeSubject,
+        topic: meta.topic || activeStarredTopicFilter,
+        testId: meta.test_id || "",
+        testTitle: meta.test_title || "",
+        content: qData.content,
+        options: opts,
+        correctAnswer: getNormalizedCorrectAnswerId(qData.correct_answer, opts),
+        explanation: qData.explanation
+      };
+    }).filter(Boolean);
+
+    if (!qList.length) {
+      throw new Error("These starred questions were removed or updated in the master bank.");
+    }
+
+    if (isShuffleEnabled) {
+      qList = shuffleArray(qList);
+      qList.forEach((q, idx) => { q.qNum = idx + 1; });
+    }
+
+    const qCount = qList.length;
+    if (isExamMode) {
+      mountExamSession({
+        id: virtualTestId,
+        title: deckTitle,
+        subject: activeSubject,
+        topic: isTopicScoped ? activeStarredTopicFilter : "",
+        total_duration_minutes: Math.max(3, Math.ceil(qCount * 0.6))
+      }, qList, "Starred Revision");
+    } else {
+      practiceQuestions = qList;
+      const tEl = document.getElementById("practiceSetTitle");
+      const subEl = document.getElementById("practiceMetaSub");
+      if (tEl) { tEl.innerText = deckTitle; tEl.title = deckTitle; }
+      if (subEl) { subEl.innerText = `${activeSubject} • ${qCount} Starred (Set ${setNum} of ${totalChunks})`; }
+      window.setPracticeMode(mode);
+    }
+  } catch (err) {
+    if (isExamMode) {
+      showAppNoticeModal("Assessment Error", "Cannot Launch Starred Exam", err.message, "⚠️", "Back to Library", () => switchView("viewLibrary"));
+    } else {
+      const container = document.getElementById("practiceContainer");
+      if (container) {
+        container.innerHTML = `
+          <div style="text-align:center; padding:60px 20px; color:var(--danger);">
+            <div style="font-size:36px; margin-bottom:12px;">⚠️</div>
+            <h4 style="font-size:16px; font-weight:800; margin-bottom:6px;">Starred Deck Sync Failed</h4>
+            <p style="font-size:12.5px; color:var(--text-muted);">${err.message}</p>
+          </div>
+        `;
+      }
+    }
   }
 };
 
