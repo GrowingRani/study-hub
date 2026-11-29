@@ -749,7 +749,12 @@ window.addEventListener("popstate", function(e) {
     return; 
   }
 
-  if (['viewPractice', 'viewSolutions'].includes(currentActiveView)) {
+  if (currentActiveView === 'viewSolutions') {
+    closeExamAndReload();
+    return;
+  }
+
+  if (currentActiveView === 'viewPractice') {
     isExamFinished = true;
     if (e.state && e.state.view) {
       renderViewDOM(e.state.view);
@@ -6621,15 +6626,15 @@ function renderSolutionsUI() {
       <span class="filter-badge">${totalCount}</span>
     </button>
     <button type="button" class="sol-filter-btn btn-priority ${currentSolutionsFilter === 'priority' ? 'active' : ''}" onclick="filterSolutionsView('priority')" title="Mistakes, Skipped & Marked for Review">
-      <span>⚡ Priority</span>
+      <span>Priority</span>
       <span class="filter-badge">${priorityCount}</span>
     </button>
     <button type="button" class="sol-filter-btn btn-wrong ${currentSolutionsFilter === 'wrong' ? 'active' : ''}" onclick="filterSolutionsView('wrong')" title="Incorrect Answers Only">
-      <span>❌ Mistakes</span>
+      <span>Mistakes</span>
       <span class="filter-badge">${wrongCount}</span>
     </button>
     <button type="button" class="sol-filter-btn btn-marked ${currentSolutionsFilter === 'marked' ? 'active' : ''}" onclick="filterSolutionsView('marked')" title="Questions Marked for Review">
-      <span>🟣 Marked</span>
+      <span>Marked</span>
       <span class="filter-badge">${markedCount}</span>
     </button>
   `;
@@ -8063,9 +8068,9 @@ function renderQuizUI() {
       </div>
       <div class="quiz-filter-strip">
         <button type="button" class="quiz-chip-btn ${localQuizState.filter === 'all' ? 'active' : ''}" onclick="filterQuizReview('all')">All (${totalQ})</button>
-        <button type="button" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions"><span>⚡</span> Priority (${priorityCount})</button>
-        <button type="button" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')"><span>❌</span> Mistakes (${wrCount})</button>
-        <button type="button" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')"><span>⭐</span> Starred (${stCount})</button>
+        <button type="button" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions">Priority (${priorityCount})</button>
+        <button type="button" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')">Mistakes (${wrCount})</button>
+        <button type="button" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')">Starred (${stCount})</button>
       </div>
     `;
     container.appendChild(banner);
@@ -8188,9 +8193,9 @@ window.toggleQuestionStar = async function(mode, idx, showBurst = false) {
       if (isWr || isSt || !isAns) priorityCount++;
     });
     const prioBtn = document.querySelector(".quiz-chip-btn.chip-priority");
-    if (prioBtn) prioBtn.innerHTML = `<span>⚡</span> Priority (${priorityCount})`;
+    if (prioBtn) prioBtn.textContent = `Priority (${priorityCount})`;
     const starBtn = document.querySelector(".quiz-chip-btn.chip-starred");
-    if (starBtn) starBtn.innerHTML = `<span>⭐</span> Starred (${currentSetStarCount})`;
+    if (starBtn) starBtn.textContent = `Starred (${currentSetStarCount})`;
     if (localQuizState.filter === "starred" && card) {
       card.style.display = nowStarred ? "block" : "none";
     }
@@ -8700,10 +8705,10 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     const sText = uAns ? (isUserCorrect ? "Right" : "Wrong") : "Skipped";
     const sClass = uAns ? (isUserCorrect ? "sol-status-correct" : "sol-status-incorrect") : "sol-status-unattempted";
     const isMarkedReview = sAns && (sAns.status === 3 || sAns.status === 4);
-    const markedPill = isMarkedReview
-      ? `<span class="sol-status-badge" style="background:rgba(124, 58, 237, 0.12); color:#6d28d9; border:1px solid rgba(124, 58, 237, 0.3);">🟣 Marked</span>`
+    const markedDot = isMarkedReview
+      ? `<span class="sol-marked-dot" title="Marked for Review" aria-label="Marked for Review"></span>`
       : "";
-    badgeHtml = `<span class="sol-status-badge ${sClass}">${sText}</span>${markedPill}`;
+    badgeHtml = `<span class="sol-status-badge ${sClass}">${sText}</span>${markedDot}`;
     showExp = true;
   } else if (isQuiz) {
     if (sAns) {
@@ -8793,10 +8798,11 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
       ${starIconSvg}
     </button>
   `;
+  const qHeadingText = window.innerWidth <= 768 ? `Q.${q.qNum}` : `Question ${q.qNum}`;
   card.innerHTML = `
     <div class="sol-q-header">
-      <div style="display:flex; align-items:center; gap:10px;">
-        <span class="sol-q-title">Question ${q.qNum}</span>
+      <div class="sol-q-title-wrap">
+        <span class="sol-q-title">${qHeadingText}</span>
         ${badgeHtml}
       </div>
       <div class="sol-q-actions">
