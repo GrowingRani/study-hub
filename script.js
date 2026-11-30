@@ -4241,8 +4241,21 @@ async function fetchWeakQuestions() {
     const qIds = weakQs.map(q => q.question_id).filter(Boolean);
     if (qIds.length > 0) {
       const { data: fresh } = await supabaseClient.from('questions').select('id, content, options, correct_answer, explanation').in('id', qIds);
-      if (fresh) { 
-        userWeakQuestions = weakQs.map(wq => ({ ...wq, question_data: fresh.find(f => String(f.id) === String(wq.question_id)) || wq.question_data })); 
+      if (fresh) {
+        const freshMap = new Map(fresh.map(f => [String(f.id), f]));
+        const orphanStatIds = [];
+        userWeakQuestions = weakQs.reduce((acc, wq) => {
+          const liveQ = freshMap.get(String(wq.question_id));
+          if (liveQ) {
+            acc.push({ ...wq, question_data: liveQ });
+          } else if (wq.id) {
+            orphanStatIds.push(wq.id);
+          }
+          return acc;
+        }, []);
+        if (orphanStatIds.length > 0) {
+          supabaseClient.from("student_question_stats").delete().in("id", orphanStatIds).then(() => {});
+        }
         cachedBoosterPool = null;
         lastBoosterFetchTime = 0;
         return; 
@@ -4328,6 +4341,17 @@ async function fetchTestCatalog() {
   appStorage.setJSON("cache_catalog_data", catalogData);
   await syncAttemptHistory(false);
   rebuildDataIndexes();
+
+  if (catalogData.length > 0 && userPlaylistItems.length > 0 && currentCandidate?.roll_number) {
+    const validItems = userPlaylistItems.filter(pi => catalogMap.has(String(pi.test_id)));
+    if (validItems.length !== userPlaylistItems.length) {
+      const orphanTestIds = [...new Set(userPlaylistItems.filter(pi => !catalogMap.has(String(pi.test_id))).map(pi => pi.test_id))];
+      userPlaylistItems = validItems;
+      appStorage.setJSON("cache_playlist_items_" + currentCandidate.roll_number, userPlaylistItems);
+      supabaseClient.from("playlist_items").delete().eq("student_roll", currentCandidate.roll_number).in("test_id", orphanTestIds).then(() => {});
+    }
+  }
+
   renderSubjectHubGrid();
 }
 
@@ -5946,6 +5970,18 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
         .in("id", missingIds);
       if (error) throw error;
       (freshRows || []).forEach(row => _questionHydrationCache.set(String(row.id), row));
+
+      const deadIds = missingIds.filter(id => !_questionHydrationCache.has(id));
+      if (deadIds.length > 0 && currentCandidate?.roll_number) {
+        const deadSet = new Set(deadIds);
+        deadIds.forEach(id => userStarredQuestionIdSet.delete(id));
+        userStarredQuestions = (userStarredQuestions || []).filter(s => !deadSet.has(String(s.question_id)));
+        appStorage.setJSON("cache_starred_questions_" + currentCandidate.roll_number, userStarredQuestions);
+        if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
+          renderTopicSets();
+        }
+        supabaseClient.from("starred_questions").delete().eq("student_roll", currentCandidate.roll_number).in("question_id", deadIds).then(() => {});
+      }
     }
 
     // Cached state mein bhi smooth 240ms loader transition rakhein
@@ -6058,9 +6094,8 @@ async function fetchTestQuestionsPayload(testId) {
 
   if (isShuffleEnabled) {
     questions = shuffleArray(questions);
-    questions.forEach((q, idx) => { q.qNum = idx + 1; });
   }
-
+  questions.forEach((q, idx) => { q.qNum = idx + 1; });
   return { testInfo: tInfo, subject: testSubject, topic: testTopic, sectionName: sections[0].section_name || "General", questions };
 }
 
