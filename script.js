@@ -256,6 +256,155 @@ let customMockConfig = {
   orderMode: "mixed"
 };
 
+// 📌 UNIFIED ACTIVE FOCUS PIN ENGINE (SUBJECTS, SUBTOPICS & SETS)
+let pinnedState = { subjects: [], subtopics: [], sets: [] };
+
+function normalizePinnedState(raw) {
+  const obj = (raw && typeof raw === "object") ? raw : {};
+  return {
+    subjects: Array.from(new Set((Array.isArray(obj.subjects) ? obj.subjects : []).map(s => String(s).trim()).filter(Boolean))),
+    subtopics: Array.from(new Set((Array.isArray(obj.subtopics) ? obj.subtopics : []).map(s => String(s).trim()).filter(Boolean))),
+    sets: Array.from(new Set((Array.isArray(obj.sets) ? obj.sets : []).map(s => String(s).trim()).filter(Boolean)))
+  };
+}
+
+function loadCandidatePinnedState() {
+  const roll = currentCandidate?.roll_number || "default";
+  const localUnified = appStorage.getJSON("pinned_state_" + roll, null);
+  const legacySubjects = appStorage.getJSON("pinned_subjects_" + roll, []);
+  const serverUnified = (currentCandidate?.pinned_state && typeof currentCandidate.pinned_state === "object")
+    ? currentCandidate.pinned_state
+    : null;
+
+  const base = serverUnified || localUnified || { subjects: legacySubjects, subtopics: [], sets: [] };
+  const normalized = normalizePinnedState(base);
+  if (!normalized.subjects.length && Array.isArray(legacySubjects) && legacySubjects.length > 0) {
+    normalized.subjects = Array.from(new Set(legacySubjects.map(s => String(s).trim()).filter(Boolean)));
+  }
+
+  pinnedState = normalized;
+  appStorage.setJSON("pinned_state_" + roll, pinnedState);
+  appStorage.setJSON("pinned_subjects_" + roll, pinnedState.subjects);
+}
+
+function saveCandidatePinnedState() {
+  const roll = currentCandidate?.roll_number;
+  if (!roll) return;
+  pinnedState = normalizePinnedState(pinnedState);
+  appStorage.setJSON("pinned_state_" + roll, pinnedState);
+  appStorage.setJSON("pinned_subjects_" + roll, pinnedState.subjects);
+  if (currentCandidate) currentCandidate.pinned_state = pinnedState;
+
+  supabaseClient
+    .from("students")
+    .update({ pinned_state: pinnedState })
+    .eq("roll_number", roll)
+    .then(() => {})
+    .catch(() => {});
+}
+
+function isSubjectPinned(subName) {
+  return pinnedState.subjects.includes(String(subName || "").trim());
+}
+
+function makeSubtopicPinKey(subName, topicName) {
+  return `${String(subName || "").trim()}::${String(topicName || "").trim()}`;
+}
+
+function isSubtopicPinned(subName, topicName) {
+  return pinnedState.subtopics.includes(makeSubtopicPinKey(subName, topicName));
+}
+
+function isSetPinned(testId) {
+  return pinnedState.sets.includes(String(testId));
+}
+
+window.togglePinSubtopic = function(subName, topicName) {
+  const s = String(subName || activeSubject || "").trim();
+  const t = String(topicName || "").trim();
+  if (!s || !t) return;
+
+  const key = makeSubtopicPinKey(s, t);
+  const idx = pinnedState.subtopics.indexOf(key);
+  if (idx > -1) {
+    pinnedState.subtopics.splice(idx, 1);
+    showSelectionToast(`Unpinned "${t}"`);
+  } else {
+    pinnedState.subtopics.unshift(key);
+    showSelectionToast(`📌 Pinned "${t}" to Top & Home`);
+  }
+
+  saveCandidatePinnedState();
+  renderPinnedSubtopicsShelf();
+  if (document.getElementById("setsExplorerStage")?.style.display === "block") {
+    renderTopicSets();
+  }
+};
+
+window.togglePinSet = function(testId, silent = false) {
+  const tidStr = String(testId);
+  const idx = pinnedState.sets.indexOf(tidStr);
+  const meta = getSetScoreMeta(testId);
+  const title = meta?.title || "Set";
+
+  if (idx > -1) {
+    pinnedState.sets.splice(idx, 1);
+    if (!silent) showSelectionToast(`Unpinned "${title}"`);
+  } else {
+    pinnedState.sets.unshift(tidStr);
+    if (!silent) showSelectionToast(`📌 Pinned "${title}" to Top`);
+  }
+
+  saveCandidatePinnedState();
+  renderHomePlaylists();
+  if (document.getElementById("setsExplorerStage")?.style.display === "block") {
+    renderTopicSets();
+  }
+};
+
+window.jumpToPinnedSubtopic = function(subName, topicName) {
+  const s = String(subName || "").trim();
+  const t = String(topicName || "").trim();
+  if (!s || !t) return;
+
+  activeSubject = s;
+  activeLibTopicKey = t;
+  activeStarredTopicFilter = "all";
+  libStageFilter = "all";
+  libStageSort = "default";
+  libTopicSearchQuery = "";
+  isLibTopicSearchOpen = false;
+
+  const isMob = window.innerWidth <= 768;
+  isMobileLibTopicOpen = isMob;
+
+  switchView("viewLibrary", false);
+  updateBottomNav(document.getElementById("navLibraryBtn"));
+
+  const hub = document.getElementById("subjectHubStage");
+  const exp = document.getElementById("setsExplorerStage");
+  const tEl = document.getElementById("explorerSubjectTitle");
+  const sEl = document.getElementById("explorerSubjectStats");
+  const stats = getSubjectMasteryStats(activeSubject);
+
+  if (tEl) tEl.innerText = activeSubject;
+  if (sEl) sEl.innerText = `${stats.totalSets} Sets • ${stats.masteredCount} Mastered`;
+  toggleMastheadSearch(false);
+
+  if (hub) hub.style.display = "none";
+  if (exp) exp.style.display = "block";
+  document.body.classList.toggle("mobile-lib-topic-active", isMob);
+
+  renderTopicSets();
+  scrollLibraryViewportTop();
+
+  if (isMob) {
+    history.pushState({ page: "lib-topic", view: "viewLibrary", subView: "setsExplorer", subject: activeSubject, topic: t }, "", "#topic_" + encodeURIComponent(t));
+  } else {
+    history.pushState({ page: "sets-explorer", view: "viewLibrary", subView: "setsExplorer", subject: activeSubject }, "", "#subject_" + encodeURIComponent(activeSubject));
+  }
+};
+
 // 🚀 PRE-FLIGHT MISSION BRIEFING, SHUFFLE & SPRINT STATE (DEFAULT: OFF)
 let activeBriefingTestId = null;
 let activeMistakeChunkIndex = 0;
@@ -498,6 +647,57 @@ function initPlaylistSwipeGestures() {
   document.addEventListener("touchcancel", endGesture, { passive: true });
 }
 
+function initSetCardLongPress() {
+  let lpTimer = null;
+  let startX = 0, startY = 0;
+  let suppressNextClick = false;
+
+  const clearLp = () => {
+    if (lpTimer) {
+      clearTimeout(lpTimer);
+      lpTimer = null;
+    }
+  };
+
+  document.addEventListener("touchstart", (e) => {
+    const tile = e.target.closest(".set-tile[data-test-id]");
+    if (!tile || e.target.closest("button") || e.target.closest(".swipe-action-backdrop")) return;
+    const tid = tile.getAttribute("data-test-id");
+    if (!tid || Number(tid) <= 0) return;
+
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    clearLp();
+
+    lpTimer = setTimeout(() => {
+      lpTimer = null;
+      suppressNextClick = true;
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        try { navigator.vibrate(18); } catch (err) {}
+      }
+      window.togglePinSet(tid);
+      setTimeout(() => { suppressNextClick = false; }, 450);
+    }, 460);
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (!lpTimer) return;
+    const dx = Math.abs(e.touches[0].clientX - startX);
+    const dy = Math.abs(e.touches[0].clientY - startY);
+    if (dx > 10 || dy > 10) clearLp();
+  }, { passive: true });
+
+  document.addEventListener("touchend", clearLp, { passive: true });
+  document.addEventListener("touchcancel", clearLp, { passive: true });
+  document.addEventListener("click", (e) => {
+    if (suppressNextClick) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressNextClick = false;
+    }
+  }, true);
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   document.documentElement.style.overscrollBehaviorY = 'none'; 
   document.body.style.overscrollBehaviorY = 'none';
@@ -513,6 +713,7 @@ window.addEventListener("DOMContentLoaded", () => {
   setupMobileExamGestures();
   initAnalyticsCarousels();
   initPlaylistSwipeGestures();
+  initSetCardLongPress();
   syncCanonicalModeIcons();
   window.addEventListener('resize', () => {
     const bottomNav = document.getElementById('mobileBottomNav');
@@ -2103,16 +2304,77 @@ window.clearAllRecentHistory = function() {
   });
 };
 
-function renderRecentHistoryShelf() {
+function renderPinnedSubtopicsShelf() {
   const milestoneCard = document.getElementById("dailyMilestoneCard");
   if (!milestoneCard) return;
+
+  let section = document.getElementById("pinnedSubtopicsSection");
+  if (!section) {
+    section = document.createElement("section");
+    section.id = "pinnedSubtopicsSection";
+    section.className = "pinned-focus-section";
+    milestoneCard.insertAdjacentElement("afterend", section);
+  }
+
+  const keys = pinnedState.subtopics || [];
+  if (!keys.length || !catalogData.length) {
+    section.style.display = "none";
+    section.innerHTML = "";
+    return;
+  }
+
+  const chipsHtml = keys.map(key => {
+    const sepIdx = key.indexOf("::");
+    if (sepIdx === -1) return "";
+    const subName = key.slice(0, sepIdx).trim();
+    const topicName = key.slice(sepIdx + 2).trim();
+    const sets = catalogData.filter(r =>
+      (r.subject || "General Studies").trim().toLowerCase() === subName.toLowerCase() &&
+      (r.topic || "Core Practice").trim().toLowerCase() === topicName.toLowerCase()
+    );
+    if (!sets.length) return "";
+
+    let mastered = 0;
+    sets.forEach(s => { if (getSetScoreMeta(s.test_id).status === "mastered") mastered++; });
+    const pct = Math.round((mastered / sets.length) * 100);
+    const subEsc = subName.replace(/'/g, "\\'");
+    const topEsc = topicName.replace(/'/g, "\\'");
+
+    return `
+      <div class="pinned-topic-chip" onclick="jumpToPinnedSubtopic('${subEsc}', '${topEsc}')" title="${subName} › ${topicName}">
+        <span class="pinned-topic-sub">${subName}</span>
+        <span class="pinned-topic-sep">›</span>
+        <span class="pinned-topic-name">${topicName}</span>
+        <span class="pinned-topic-pct">${pct}%</span>
+        <button type="button" class="btn-unpin-chip" onclick="event.stopPropagation(); togglePinSubtopic('${subEsc}', '${topEsc}')" title="Unpin">✕</button>
+      </div>
+    `;
+  }).join("");
+
+  if (!chipsHtml.trim()) {
+    section.style.display = "none";
+    return;
+  }
+
+  section.style.display = "block";
+  section.innerHTML = `
+    <div class="pinned-focus-track">
+      <span class="pinned-focus-label">📌 Pinned</span>
+      ${chipsHtml}
+    </div>
+  `;
+}
+
+function renderRecentHistoryShelf() {
+  const anchorEl = document.getElementById("pinnedSubtopicsSection") || document.getElementById("dailyMilestoneCard");
+  if (!anchorEl) return;
 
   let section = document.getElementById("recentHistorySection");
   if (!section) {
     section = document.createElement("section");
     section.id = "recentHistorySection";
     section.className = "recent-history-section";
-    milestoneCard.insertAdjacentElement("afterend", section);
+    anchorEl.insertAdjacentElement("afterend", section);
   }
 
   const list = getRecentHistoryList();
@@ -2203,6 +2465,7 @@ async function mountDashboard(isInitialLoad = false) {
         id: null
       };
     }
+    loadCandidatePinnedState();
     userPlaylists = appStorage.getJSON("cache_playlists_" + roll, userPlaylists);
     userPlaylistItems = appStorage.getJSON("cache_playlist_items_" + roll, userPlaylistItems);
     userStarredQuestions = appStorage.getJSON("cache_starred_questions_" + roll, userStarredQuestions);
@@ -2301,6 +2564,7 @@ async function mountDashboard(isInitialLoad = false) {
   
   // स्क्रीन तुरंत बिना किसी लोडर के दिखेगी
   renderViewDOM('viewDashboard');
+  renderPinnedSubtopicsShelf();
   renderRecentHistoryShelf();
   if (catalogData.length > 0 && userPlaylists.length > 0) {
     renderHomePlaylists();
@@ -2319,6 +2583,7 @@ async function mountDashboard(isInitialLoad = false) {
     fetchUserStarredQuestions()
   ]);
 
+  renderPinnedSubtopicsShelf();
   renderRecentHistoryShelf();
   await renderHomePlaylists();
 
@@ -2993,11 +3258,15 @@ async function renderHomePlaylists() {
         else revCnt++;
       });
 
-      const filteredStageItems = sortStageSetEntries(
+      const sortedStageBase = sortStageSetEntries(
         items.filter(i => ytStageFilter === "all" || getSetScoreMeta(i.test_id).status === ytStageFilter),
         ytStageSort,
         i => i.test_id
       );
+      const filteredStageItems = [
+        ...sortedStageBase.filter(i => isSetPinned(i.test_id)),
+        ...sortedStageBase.filter(i => !isSetPinned(i.test_id))
+      ];
 
       const pNameEsc = activePl.playlist_name.replace(/'/g, "\\'");
       const searchSvg = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
@@ -3775,7 +4044,11 @@ window.startNextInPlaylist = function(pId) {
     return enableLibrarySelectionMode(pl.id, pl.playlist_name);
   }
   const filtered = items.filter(it => ytStageFilter === "all" || getSetScoreMeta(it.test_id).status === ytStageFilter);
-  const pool = sortStageSetEntries(filtered.length ? filtered : items, ytStageSort, it => it.test_id);
+  const sortedPool = sortStageSetEntries(filtered.length ? filtered : items, ytStageSort, it => it.test_id);
+  const pool = [
+    ...sortedPool.filter(it => isSetPinned(it.test_id)),
+    ...sortedPool.filter(it => !isSetPinned(it.test_id))
+  ];
   const nextItem = ytStageSort === "default"
     ? (pool.find(it => !getSetScoreMeta(it.test_id).isAtt) || pool[0])
     : pool[0];
@@ -3830,6 +4103,10 @@ function renderStageSetCardHtml(item, pName, isStagingQueue = false) {
 
   const subj = (meta.setCat.subject || "GEN").trim();
   const subCode = subj.substring(0, 4).toUpperCase();
+  const isPinned = isSetPinned(testId);
+  const pinBadge = isPinned
+    ? `<span class="set-pin-icon" title="Pinned to Top" style="display:inline-flex; align-items:center; color:#ef4444; flex-shrink:0;"><svg width="12" height="12" viewBox="0 0 24 24" fill="#ef4444" stroke="#b91c1c" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></svg></span>`
+    : "";
   const isRoll = item.is_rollover ? `<span class="set-rollover-tag">⚠️ ROLLOVER</span>` : "";
 
   let scoreLine = `<span style="color:var(--text-muted);">${meta.duration}m • Untested</span>`;
@@ -3854,12 +4131,13 @@ function renderStageSetCardHtml(item, pName, isStagingQueue = false) {
           <span>Remove</span>
         </span>
       </div>
-      <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
+      <div class="set-tile yt-stage-card ${isPinned ? "is-pinned-set" : ""}" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
         <div class="yt-media-thumb">
           <span class="yt-media-sub-code">${subCode}</span>
           <span class="yt-media-q-pill">${meta.qCount} Qs</span>
         </div>
         <div class="yt-stage-card-body">
+          <div class="yt-stage-card-body">
           <div class="set-tile-header">
             <div class="set-tile-title-group">
               ${isRoll}
@@ -3872,8 +4150,9 @@ function renderStageSetCardHtml(item, pName, isStagingQueue = false) {
           </div>
           <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
           <div class="yt-quiet-footer">
-            <div class="set-score-info" style="margin:0;">${scoreLine}</div>
+            <div class="set-score-info" style="margin:0; display:inline-flex; align-items:center; gap:5px;">${pinBadge}${scoreLine}</div>
             ${footerRight}
+          </div>
           </div>
         </div>
       </div>
@@ -3983,6 +4262,16 @@ window.openThreeDotsMenu = function(event, testId, playlistId = null, playlistNa
   const menu = document.getElementById("threeDotsMenu"), overlay = document.getElementById("threeDotsMenuOverlay"); 
   if (!menu || !overlay) return;
 
+  const labelPinSet = document.getElementById("labelPopupPinSet");
+  const iconPinSet = document.getElementById("iconPopupPinSet");
+  const pinnedNow = isSetPinned(testId);
+  if (labelPinSet) labelPinSet.innerText = pinnedNow ? "Unpin Set" : "Pin to Top";
+  if (iconPinSet) {
+    iconPinSet.innerHTML = pinnedNow
+      ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"></line><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"></path><path d="M15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v1"></path></svg>`
+      : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`;
+  }
+
   const btnRemove = document.getElementById("btnPopupRemoveFromPlaylist"), labelRemove = document.getElementById("labelPopupRemoveFromPlaylist");
   if (btnRemove && labelRemove) {
     if (currentThreeDotsPlaylistContext) {
@@ -4000,7 +4289,7 @@ window.openThreeDotsMenu = function(event, testId, playlistId = null, playlistNa
   if (leftPos + actualWidth > window.innerWidth - 12) leftPos = window.innerWidth - actualWidth - 12;
   if (leftPos < 12) leftPos = 12;
 
-  const actualHeight = menu.offsetHeight || (currentThreeDotsPlaylistContext ? 76 : 42);
+  const actualHeight = menu.offsetHeight || (currentThreeDotsPlaylistContext ? 112 : 76);
   let topPos = btnRect.bottom + 5;
   if (topPos + actualHeight > window.innerHeight - 12) topPos = Math.max(12, btnRect.top - actualHeight - 5);
   menu.style.top = `${topPos}px`;
@@ -4012,6 +4301,12 @@ window.closeThreeDotsMenu = function() {
   if (menu) menu.style.display = "none";
   if (overlay) { overlay.style.display = "none"; overlay.style.pointerEvents = "none"; overlay.classList.remove("open"); }
   currentThreeDotsPlaylistContext = null; currentThreeDotsWrapper = null;
+};
+
+window.triggerPinSetFromMenu = function() {
+  const tId = currentThreeDotsTestId;
+  closeThreeDotsMenu();
+  if (tId !== null && tId !== undefined) togglePinSet(tId);
 };
 
 window.triggerBottomSheetFromMenu = function() { 
@@ -4342,16 +4637,28 @@ async function fetchTestCatalog() {
   await syncAttemptHistory(false);
   rebuildDataIndexes();
 
-  if (catalogData.length > 0 && userPlaylistItems.length > 0 && currentCandidate?.roll_number) {
-    const validItems = userPlaylistItems.filter(pi => catalogMap.has(String(pi.test_id)));
-    if (validItems.length !== userPlaylistItems.length) {
-      const orphanTestIds = [...new Set(userPlaylistItems.filter(pi => !catalogMap.has(String(pi.test_id))).map(pi => pi.test_id))];
-      userPlaylistItems = validItems;
-      appStorage.setJSON("cache_playlist_items_" + currentCandidate.roll_number, userPlaylistItems);
-      supabaseClient.from("playlist_items").delete().eq("student_roll", currentCandidate.roll_number).in("test_id", orphanTestIds).then(() => {});
+  if (catalogData.length > 0) {
+    if (userPlaylistItems.length > 0 && currentCandidate?.roll_number) {
+      const validItems = userPlaylistItems.filter(pi => catalogMap.has(String(pi.test_id)));
+      if (validItems.length !== userPlaylistItems.length) {
+        const orphanTestIds = [...new Set(userPlaylistItems.filter(pi => !catalogMap.has(String(pi.test_id))).map(pi => pi.test_id))];
+        userPlaylistItems = validItems;
+        appStorage.setJSON("cache_playlist_items_" + currentCandidate.roll_number, userPlaylistItems);
+        supabaseClient.from("playlist_items").delete().eq("student_roll", currentCandidate.roll_number).in("test_id", orphanTestIds).then(() => {});
+      }
+    }
+
+    const validTopicKeys = new Set(catalogData.map(r => makeSubtopicPinKey(r.subject, r.topic)));
+    const prunedSets = pinnedState.sets.filter(tid => catalogMap.has(String(tid)));
+    const prunedTopics = pinnedState.subtopics.filter(k => validTopicKeys.has(k));
+    if (prunedSets.length !== pinnedState.sets.length || prunedTopics.length !== pinnedState.subtopics.length) {
+      pinnedState.sets = prunedSets;
+      pinnedState.subtopics = prunedTopics;
+      saveCandidatePinnedState();
     }
   }
 
+  renderPinnedSubtopicsShelf();
   renderSubjectHubGrid();
 }
 
@@ -4395,9 +4702,7 @@ window.openSubjectActionMenu = function(event, subName) {
   const iconPin = document.getElementById("iconSubjectPin");
   if (!menu) return;
 
-  const roll = currentCandidate?.roll_number || "default";
-  const pinnedList = appStorage.getJSON("pinned_subjects_" + roll, []);
-  const isPinned = pinnedList.includes(subName);
+  const isPinned = isSubjectPinned(subName);
 
   if (labelPin) {
     labelPin.innerText = isPinned ? "Unpin Subject" : "Pin to Top";
@@ -4452,20 +4757,16 @@ window.togglePinSubjectFromMenu = function() {
   closeSubjectActionMenu();
   if (!subName) return;
 
-  const roll = currentCandidate?.roll_number || "default";
-  const key = "pinned_subjects_" + roll;
-  let pinned = appStorage.getJSON(key, []);
-  const idx = pinned.indexOf(subName);
-
+  const idx = pinnedState.subjects.indexOf(subName);
   if (idx > -1) {
-    pinned.splice(idx, 1);
+    pinnedState.subjects.splice(idx, 1);
     showSelectionToast(`Unpinned "${subName}"`);
   } else {
-    pinned.unshift(subName);
+    pinnedState.subjects.unshift(subName);
     showSelectionToast(`📌 Pinned "${subName}" to top`);
   }
 
-  appStorage.setJSON(key, pinned);
+  saveCandidatePinnedState();
   renderSubjectHubGrid();
 };
 
@@ -4825,9 +5126,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
   if (!container) return;
   if (!catalogData.length) return;
 
-  const roll = currentCandidate?.roll_number || "default";
-  const pinnedList = appStorage.getJSON("pinned_subjects_" + roll, []);
-  const pinnedSet = new Set(pinnedList);
+  const pinnedSet = new Set(pinnedState.subjects);
   const viewMode = getSubjectHubViewMode();
 
   const subjects = Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())));
@@ -5157,7 +5456,11 @@ window.startNextInLibTopic = function(topicKey) {
   ).sort((a, b) => String(a.test_title || "").localeCompare(String(b.test_title || ""), undefined, { numeric: true, sensitivity: "base" }));
   if (!sets.length) return;
   const filtered = sets.filter(s => libStageFilter === "all" || getSetScoreMeta(s.test_id).status === libStageFilter);
-  const pool = sortStageSetEntries(filtered.length ? filtered : sets, libStageSort, s => s.test_id);
+  const sortedPool = sortStageSetEntries(filtered.length ? filtered : sets, libStageSort, s => s.test_id);
+  const pool = [
+    ...sortedPool.filter(s => isSetPinned(s.test_id)),
+    ...sortedPool.filter(s => !isSetPinned(s.test_id))
+  ];
   const nextSet = libStageSort === "default"
     ? (pool.find(s => !getSetScoreMeta(s.test_id).isAtt) || pool[0])
     : pool[0];
@@ -5181,14 +5484,14 @@ function renderLibrarySetRowHtml(setItem) {
   if (librarySelectionMode) {
     const inTarget = targetPlaylistForSelection && userPlaylistItems.some(pi => String(pi.playlist_id) === String(targetPlaylistForSelection.id) && String(pi.test_id) === String(testId));
     return `
-      <div class="set-tile yt-stage-card is-staging-card" data-test-id="${testId}" data-status="${meta.status}">
-        <div class="yt-media-thumb">
-          <span class="yt-media-sub-code">${subCode}</span>
-          <span class="yt-media-q-pill">${meta.qCount} Qs</span>
-        </div>
-        <div class="yt-stage-card-body">
-          <div class="set-tile-header">
-            <div class="set-tile-title-group"><div class="set-tile-title">${meta.title}</div></div>
+    <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button'))openMissionBriefingModal(${testId})">
+      <div class="yt-media-thumb">
+        <span class="yt-media-sub-code">${subCode}</span>
+        <span class="yt-media-q-pill">${meta.qCount} Qs</span>
+      </div>
+      <div class="yt-stage-card-body">
+        <div class="set-tile-header">
+          <div class="set-tile-title-group">${pinBadge}<div class="set-tile-title">${meta.title}</div></div>
           </div>
           <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
           <button type="button" class="btn-bookmark-stage ${inTarget ? "saved" : ""}" id="btnStage_${testId}" onclick="toggleDirectStaging(${testId})">
@@ -5202,9 +5505,12 @@ function renderLibrarySetRowHtml(setItem) {
 
   const starredPl = userPlaylists.find(p => p.playlist_name === "Starred Sets");
   const isStarred = starredPl && userPlaylistItems.some(pi => pi.playlist_id === starredPl.id && String(pi.test_id) === String(testId));
-
+  const isPinned = isSetPinned(testId);
+  const pinBadge = isPinned
+    ? `<span class="set-pin-icon" title="Pinned to Top" style="display:inline-flex; align-items:center; color:#ef4444; flex-shrink:0;"><svg width="12" height="12" viewBox="0 0 24 24" fill="#ef4444" stroke="#b91c1c" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></svg></span>`
+    : "";
   return `
-    <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
+    <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button'))openMissionBriefingModal(${testId})">
       <div class="yt-media-thumb">
         <span class="yt-media-sub-code">${subCode}</span>
         <span class="yt-media-q-pill">${meta.qCount} Qs</span>
@@ -5219,7 +5525,7 @@ function renderLibrarySetRowHtml(setItem) {
         </div>
         <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
         <div class="yt-quiet-footer">
-          <div class="set-score-info" style="margin:0;">${scoreLine}</div>
+          <div class="set-score-info" style="margin:0; display:inline-flex; align-items:center; gap:5px;">${pinBadge}${scoreLine}</div>
           <span class="yt-quiet-cta">${meta.isAtt ? "Retake →" : "Start →"}</span>
         </div>
       </div>
@@ -5315,7 +5621,13 @@ function renderTopicSets() {
   });
 
   const topicEntries = Object.entries(grouped)
-    .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: "base" }))
+    .sort((a, b) => {
+      const aPin = isSubtopicPinned(activeSubject, a[0]);
+      const bPin = isSubtopicPinned(activeSubject, b[0]);
+      if (aPin && !bPin) return -1;
+      if (!aPin && bPin) return 1;
+      return a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: "base" });
+    })
     .map(([topicName, sets]) => {
       sets.sort((a, b) => String(a.test_title || "").trim().localeCompare(String(b.test_title || "").trim(), undefined, { numeric: true, sensitivity: "base" }));
       let masteredCnt = 0, unattCnt = 0, revCnt = 0, totalQs = 0;
@@ -5439,11 +5751,16 @@ function renderTopicSets() {
     `;
   }
 
+  const pinGlyphSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`;
+  const safeSubEsc = activeSubject.replace(/'/g, "\\'");
+
   const topicRowsHtml = topicEntries.map(t => {
     const isDone = t.sets.length > 0 && t.pct >= 100;
     const isActive = activeLibTopicKey === t.topicName;
+    const isTopicPinned = isSubtopicPinned(activeSubject, t.topicName);
     const topicStarCnt = starTel.topicCounts.find(tc => tc.topic.toLowerCase() === t.topicName.toLowerCase())?.count || 0;
     const starMetaTag = topicStarCnt > 0 ? ` • ⭐ ${topicStarCnt}` : "";
+    const safeTopEsc = t.topicName.replace(/'/g, "\\'");
     return `
       <div class="yt-folder-row ${isDone ? "theme-topic-done" : "theme-topic"} ${isActive ? "active-yt-playlist" : ""}" data-topic-enc="${encodeURIComponent(t.topicName)}" onclick="handleLibFolderRowClick(this)">
         <div class="yt-thumb-stack">
@@ -5459,6 +5776,7 @@ function renderTopicSets() {
           <div class="yt-folder-meta">${t.masteredCnt}/${t.sets.length} Mastered • ${t.pct}%${starMetaTag}</div>
           <div class="yt-lib-topic-progress"><div class="yt-lib-topic-fill" style="width:${t.pct}%;"></div></div>
         </div>
+        <button type="button" class="btn-pin-topic ${isTopicPinned ? "pinned" : ""}" onclick="event.stopPropagation(); togglePinSubtopic('${safeSubEsc}', '${safeTopEsc}')" title="${isTopicPinned ? "Unpin Subtopic" : "Pin Subtopic to Top & Home"}">${pinGlyphSvg}</button>
         ${chevronSvg}
       </div>
     `;
@@ -5656,11 +5974,16 @@ function renderTopicSets() {
         }
       }
 
-      const visibleSets = sortStageSetEntries(
+      const sortedTopicSets = sortStageSetEntries(
         activeTopic.sets.filter(s => libStageFilter === "all" || getSetScoreMeta(s.test_id).status === libStageFilter),
         libStageSort,
         s => s.test_id
       );
+      const visibleSets = [
+        ...sortedTopicSets.filter(s => isSetPinned(s.test_id)),
+        ...sortedTopicSets.filter(s => !isSetPinned(s.test_id))
+      ];
+      const isTopicPinnedNow = isSubtopicPinned(activeSubject, activeTopic.topicName);
       const setsHtml = (topicStarCardHtml || visibleSets.length > 0)
         ? `${topicStarCardHtml}${visibleSets.map(s => renderLibrarySetRowHtml(s)).join("")}`
         : `<div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">No sets match this filter.</div>`;
@@ -5680,7 +6003,7 @@ function renderTopicSets() {
               </div>
             </div>
           </div>
-          ${!librarySelectionMode ? `<div class="yt-stage-actions"><button type="button" class="btn-yt-play-all" onclick="startNextInLibTopic('${safeName}')">▶ Start Next</button></div>` : ""}
+          ${!librarySelectionMode ? `<div class="yt-stage-actions"><button type="button" class="btn-yt-play-all" onclick="startNextInLibTopic('${safeName}')">▶ Start Next</button><button type="button" class="btn-hero-pin-topic ${isTopicPinnedNow ? "pinned" : ""}" onclick="togglePinSubtopic('${safeSubEsc}', '${safeName}')" title="${isTopicPinnedNow ? "Unpin Subtopic" : "Pin Subtopic"}">${pinGlyphSvg}<span>${isTopicPinnedNow ? "Pinned" : "Pin"}</span></button></div>` : ""}
         </div>
         <div class="yt-stage-filter-bar">
           <div class="yt-stage-filter-chips">
@@ -6435,10 +6758,14 @@ function renderScorecard() {
       userPlaylistItems = userPlaylistItems.filter(pi => !(String(pi.playlist_id) === String(tList.id) && String(pi.test_id) === String(activeTest.id)));
     }
 
+    if (activeTest.id > 0 && score >= (testQuestions.length * 2) && isSetPinned(activeTest.id)) {
+      togglePinSet(activeTest.id, true);
+      setTimeout(() => showSelectionToast("🏆 100% Mastered • Set auto-unpinned"), 600);
+    }
+
     appStorage.setJSON("cache_daily_perf_" + currentCandidate.roll_number, dailyPerf);
     appStorage.setJSON("cache_playlist_items_" + currentCandidate.roll_number, userPlaylistItems);
   }
-
   cachedBoosterPool = null;
   lastBoosterFetchTime = 0;
 
