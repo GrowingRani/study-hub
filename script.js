@@ -2043,10 +2043,13 @@ window.confirmDeletePlaylist = async function() {
 window.openMissionBriefingModal = async function(testId, bypassSundayCheck = false, chunkIndex = 0, topicFilter = "all") {
   if (testId === -3) {
     activeMistakeChunkIndex = typeof chunkIndex === 'number' ? chunkIndex : 0;
-  } else if (testId === -4 || testId === -5) {
+  } else if (testId === -4 || testId === -5 || testId === -7) {
     activeStarredChunkIndex = typeof chunkIndex === 'number' ? chunkIndex : 0;
     activeStarredTopicFilter = topicFilter || "all";
   }
+  const oldChunkBar = document.getElementById("briefingChunkSelector");
+  if (oldChunkBar) oldChunkBar.remove();
+
 const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay() === 0);
 
   // 👑 Sunday Soft Friction: अनअटेम्प्टेड रेगुलर सेट्स पर जेंटल स्पीडबम्प (रिवीजन प्राथमिकता के लिए)
@@ -2206,10 +2209,12 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
 
     document.getElementById("briefingSetTitle").innerText = chunkTitle;
     document.getElementById("briefingDurationMeta").innerText = `⏱️ ${durationMins}m`;
-  } else if (testId === -4 || testId === -5) {
+  } else if (testId === -4 || testId === -5 || testId === -7) {
     const isTopicScoped = testId === -5;
-    const starTel = getStarredTelemetry(activeSubject, activeStarredTopicFilter);
-    const pool = starTel.filteredStarred;
+    const isCrossSubject = testId === -7;
+    const pool = isCrossSubject
+      ? [...(userStarredQuestions || [])]
+      : getStarredTelemetry(activeSubject, activeStarredTopicFilter).filteredStarred;
     if (!pool.length) {
       return showAppNoticeModal("No Starred Questions", "Empty Starred Deck", "Tap ☆ on any question while studying to save it here.", "⭐", "Dismiss");
     }
@@ -2221,19 +2226,37 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     const qCount = chunkQs.length;
     const durationMins = Math.max(3, Math.ceil(qCount * 0.6));
     const setNum = safeChunkIdx + 1;
-    const scopeLabel = isTopicScoped ? activeStarredTopicFilter : (activeStarredTopicFilter !== "all" ? activeStarredTopicFilter : activeSubject);
+    const scopeLabel = isCrossSubject
+      ? "Cross-Subject"
+      : (isTopicScoped ? activeStarredTopicFilter : (activeStarredTopicFilter !== "all" ? activeStarredTopicFilter : activeSubject));
     const chunkTitle = totalChunks > 1
       ? `${scopeLabel} Starred - Set ${setNum}`
       : `${scopeLabel} Starred Questions`;
 
-    document.getElementById("briefingSubjectBadge").innerText = isTopicScoped ? "TOPIC STARRED BANK" : `${activeSubject.toUpperCase()} STARRED VAULT`;
+    document.getElementById("briefingSubjectBadge").innerText = isCrossSubject
+      ? "CROSS-SUBJECT STARRED BANK"
+      : (isTopicScoped ? "TOPIC STARRED BANK" : `${activeSubject.toUpperCase()} STARRED VAULT`);
     const statusBadge = document.getElementById("briefingStatusBadge");
+
     statusBadge.className = "briefing-status-tag status-progress";
-    statusBadge.innerText = `${qCount} STARRED`;
+    statusBadge.innerText = isCrossSubject ? `${pool.length} TOTAL` : `${qCount} STARRED`;
     document.getElementById("briefingQuestionsMeta").innerText = `📄 ${qCount} Questions (Set ${setNum} of ${totalChunks})`;
-    document.getElementById("briefingScoreMeta").innerText = `High-Yield Revision • Zero Vault Conflict`;
+    document.getElementById("briefingScoreMeta").innerText = isCrossSubject
+      ? `${new Set(pool.map(s => (s.subject || "General Studies").trim())).size} Subjects • High-Yield Revision`
+      : `High-Yield Revision • Zero Vault Conflict`;
     document.getElementById("briefingSetTitle").innerText = chunkTitle;
     document.getElementById("briefingDurationMeta").innerText = `⏱️ ${durationMins}m`;
+
+    if (totalChunks > 1) {
+      const titleGroup = modal.querySelector(".briefing-title-group");
+      if (titleGroup) {
+        const pillsHtml = Array.from({ length: totalChunks }, (_, idx) => {
+          const cnt = Math.min(CHUNK_SIZE, pool.length - (idx * CHUNK_SIZE));
+          return `<button type="button" class="briefing-chunk-pill ${idx === safeChunkIdx ? "active" : ""}" onclick="openMissionBriefingModal(${testId}, false, ${idx}, '${String(activeStarredTopicFilter || "all").replace(/'/g, "\\'")}')">Set ${idx + 1} (${cnt})</button>`;
+        }).join("");
+        titleGroup.insertAdjacentHTML("beforeend", `<div id="briefingChunkSelector" class="briefing-chunk-pills">${pillsHtml}</div>`);
+      }
+    }
   } else {
     // 📁 REGULAR CATALOG QUESTION SET
     const meta = getSetScoreMeta(testId);
@@ -2300,8 +2323,8 @@ window.executeBriefingMode = function(mode) {
     launchBoosterMode(normalizedMode);
   } else if (tId === -3) {
     launchSubjectMistakeMode(normalizedMode);
-  } else if (tId === -4 || tId === -5) {
-    launchStarredBankMode(normalizedMode, tId === -5);
+  } else if (tId === -4 || tId === -5 || tId === -7) {
+    launchStarredBankMode(normalizedMode, tId === -5, tId === -7);
   } else {
     if (normalizedMode === 'exam') {
       launchAssessment(tId);
@@ -3202,7 +3225,7 @@ window.launchBoosterMode = async function(mode = 'exam') {
 // 🚀 1. PURE O(1) SET SCORE & TELEMETRY CALCULATOR (SINGLE SOURCE OF TRUTH)
 function getSetScoreMeta(testId, defaultQuestions = 10) {
   const tidStr = String(testId);
-  const c = catalogMap.get(tidStr) || catalogData.find(x => String(x.test_id) === tidStr);
+  const c = catalogMap.get(tidStr);
   const qCount = c ? (c.total_questions || defaultQuestions) : defaultQuestions;
   const maxMarks = qCount * 2;
   const duration = c ? (c.total_duration_minutes || 15) : 15;
@@ -3341,7 +3364,8 @@ async function renderHomePlaylists() {
     const qCount = boosterQuestions.length;
     const stripTitle = isSun ? "Sunday Crucible Exam" : "Bonus Mastery Booster";
 
-    const sunTargetPre = isSun ? (qCount > 0 ? Math.min(50, Math.ceil(qCount * 0.70)) : 0) : 100;
+    const sundayTargetQ = isSun ? (qCount > 0 ? Math.min(50, Math.ceil(qCount * 0.70)) : 0) : 100;
+    const sunTargetPre = sundayTargetQ;
     const sunBestPre = isSun
       ? userAttemptHistory
           .filter(a => Number(a.test_id) === -1 && getAttemptLocalDate(a.attempt_date) === todayStr)
@@ -3416,6 +3440,22 @@ async function renderHomePlaylists() {
     });
 
     // 🚀 3. RENDER YOUTUBE STACKED FOLDER RAIL
+    const totalCrossStarred = (userStarredQuestions || []).length;
+    const crossStarredSubjectsCount = new Set((userStarredQuestions || []).map(s => (s.subject || "General Studies").trim())).size;
+    const crossStarredChunksCount = Math.max(1, Math.ceil(totalCrossStarred / 25));
+    const crossStarredStripHtml = totalCrossStarred > 0 ? `
+      <div class="yt-booster-strip is-starred-cross">
+        <div class="yt-booster-strip-left">
+          <span class="yt-booster-strip-icon">⭐</span>
+          <div class="yt-booster-strip-text">
+            <div class="yt-booster-strip-title">Cross-Subject Starred Questions (${totalCrossStarred} Qs)</div>
+            <div class="yt-booster-strip-sub">${crossStarredSubjectsCount} ${crossStarredSubjectsCount === 1 ? "Subject" : "Subjects"} • ${crossStarredChunksCount} ${crossStarredChunksCount === 1 ? "Set" : "Sets"} • Exam, Quiz, Cards & Read</div>
+          </div>
+        </div>
+        <button type="button" class="btn-yt-booster-go" onclick="openMissionBriefingModal(-7, false, 0)">Drill Starred →</button>
+      </div>
+    ` : "";
+
     const folderRowsHtml = visibleRailPlaylists.map(pl => {
       const items = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(pl.id));
       let totalQs = 0;
@@ -3429,6 +3469,7 @@ async function renderHomePlaylists() {
       const isToday = pl.playlist_name === "Today";
       const dueRocketSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1.5px; margin-right:2px;"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"></path><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path></svg>`;
       const boosterBadge = (isToday && !isTileCompleted && qCount > 0) ? ` • <span class="yt-folder-alert">${dueRocketSvg}${qCount} Due</span>` : "";
+      const starredQsTag = (pl.playlist_name === "Starred Sets" && totalCrossStarred > 0) ? ` • ⭐ ${totalCrossStarred} Qs` : "";
 
       return `
         <div class="yt-folder-row ${vis.theme} ${isActive ? "active-yt-playlist" : ""}" onclick="selectDashboardPlaylist('${pl.id}')">
@@ -3442,7 +3483,7 @@ async function renderHomePlaylists() {
           </div>
           <div class="yt-folder-info">
             <div class="yt-folder-name">${vis.label}</div>
-            <div class="yt-folder-meta">${items.length} Sets • ${totalQs} Qs${boosterBadge}</div>
+            <div class="yt-folder-meta">${items.length} Sets • ${totalQs} Qs${starredQsTag}${boosterBadge}</div>
           </div>
           <button type="button" class="btn-playlist-dots" onclick="event.stopPropagation(); openPlaylistActionMenu(event, '${pl.id}', '${pl.playlist_name.replace(/'/g, "\\'")}', ${isSys})" title="Playlist Options">${threeDotsSvg}</button>
         </div>
@@ -3456,7 +3497,6 @@ async function renderHomePlaylists() {
       const vis = getPlaylistVisualTheme(activePl.playlist_name);
       const isSys = Boolean(activePl.is_system_playlist || ["Today", "Tomorrow", "This Week", "Starred Sets"].includes(activePl.playlist_name));
       const isToday = vis.category === "execution";
-      const isCurated = vis.category === "curated";
       const isStaging = vis.category === "staging";
       const items = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(activePl.id));
       let stageQs = 0;
@@ -3567,7 +3607,7 @@ async function renderHomePlaylists() {
       stageHtml = `
         ${stageTopBarHtml}
         ${stageHeaderHtml}
-        ${isToday ? boosterStripHtml : ""}
+        ${isToday ? boosterStripHtml : (activePl.playlist_name === "Starred Sets" ? crossStarredStripHtml : "")}
         <div class="yt-stage-grid sets-card-grid">
           ${setsHtml}
           ${getPlaylistAddBtnHtml(activePl.id, activePl.playlist_name)}
@@ -3628,7 +3668,6 @@ async function renderHomePlaylists() {
     const crucibleAttemptedQ = sundayCrucibleAtts.reduce((max, a) => Math.max(max, (a.total_correct || 0) + (a.total_incorrect || 0)), 0);
     const crucibleCorrectQ = sundayCrucibleAtts.reduce((max, a) => Math.max(max, (a.total_correct || 0)), 0);
 
-    const sundayTargetQ = isSun ? (qCount > 0 ? Math.min(50, Math.ceil(qCount * 0.70)) : 0) : 100;
     const isSunHit = isSun && (dailyPerf.is_century_hit || (sundayTargetQ > 0 && crucibleAttemptedQ >= sundayTargetQ));
     const isOverdrive = !isSun && actualAttemptedCount >= 100;
 
@@ -4762,7 +4801,11 @@ function syncPlaylistTelemetryInPlace(pId, wasRemoved, testId = null) {
     const badge = railRow.querySelector(".yt-thumb-badge");
     if (badge) badge.innerText = `${items.length} ${items.length === 1 ? "set" : "sets"}`;
     const metaEl = railRow.querySelector(".yt-folder-meta");
-    if (metaEl) metaEl.innerText = `${items.length} Sets • ${totalQs} Qs`;
+    if (metaEl) {
+      const totalCrossStarred = (userStarredQuestions || []).length;
+      const starredQsTag = (pl.playlist_name === "Starred Sets" && totalCrossStarred > 0) ? ` • ⭐ ${totalCrossStarred} Qs` : "";
+      metaEl.innerText = `${items.length} Sets • ${totalQs} Qs${starredQsTag}`;
+    }
   }
 
   // 2. If this playlist is NOT currently open on stage, no stage rebuild needed
@@ -5150,8 +5193,49 @@ window.clearHubSubjectSearch = function() {
   filterHubSubjects("");
 };
 
+function getSortedCatalogSubjects() {
+  return Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+}
+
+async function hydrateStarredQuestionIds(questionIds) {
+  const missingIds = Array.from(new Set((questionIds || []).map(id => String(id)))).filter(id => !_questionHydrationCache.has(id));
+  if (!missingIds.length) return;
+
+  const { data: freshRows, error } = await supabaseClient
+    .from("questions")
+    .select("id, content, options, correct_answer, explanation")
+    .in("id", missingIds);
+  if (error) throw error;
+  (freshRows || []).forEach(row => _questionHydrationCache.set(String(row.id), row));
+
+  const deadIds = missingIds.filter(id => !_questionHydrationCache.has(id));
+  if (deadIds.length > 0 && currentCandidate?.roll_number) {
+    const deadSet = new Set(deadIds);
+    deadIds.forEach(id => userStarredQuestionIdSet.delete(id));
+    userStarredQuestions = (userStarredQuestions || []).filter(s => !deadSet.has(String(s.question_id)));
+    appStorage.setJSON("cache_starred_questions_" + currentCandidate.roll_number, userStarredQuestions);
+    if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
+      renderTopicSets();
+    }
+    supabaseClient.from("starred_questions").delete().eq("student_roll", currentCandidate.roll_number).in("question_id", deadIds).then(() => {});
+  }
+}
+
 function getCustomMockPoolStats(subName, poolFilter = "all") {
   const clean = (subName || "General Studies").trim().toLowerCase();
+  if (poolFilter === "starred") {
+    const starredItems = (userStarredQuestions || []).filter(
+      s => (s.subject || "General Studies").trim().toLowerCase() === clean
+    );
+    const distinctSets = new Set(starredItems.map(s => String(s.test_id || "")).filter(Boolean));
+    return {
+      matchingSets: [],
+      starredItems,
+      setCount: distinctSets.size,
+      totalQuestions: starredItems.length
+    };
+  }
   const allSets = catalogData.filter(r => (r.subject || "General Studies").trim().toLowerCase() === clean);
   const matchingSets = allSets.filter(s => {
     const isAtt = getSetScoreMeta(s.test_id).isAtt;
@@ -5168,9 +5252,7 @@ window.openCustomMockModal = function() {
     return showAppNoticeModal("Catalog Loading", "Please Wait", "Subject catalog is still loading. Try again in a moment.", "⏳", "Dismiss");
   }
 
-  const subjects = Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-
+  const subjects = getSortedCatalogSubjects();
   Object.keys(customMockConfig.selectedSubjects).forEach(k => {
     if (!subjects.includes(k)) delete customMockConfig.selectedSubjects[k];
   });
@@ -5231,8 +5313,7 @@ function renderCustomMockModalBody() {
   const modal = document.getElementById("customMockModal");
   if (!modal || modal.style.display === "none") return;
 
-  const subjects = Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  const subjects = getSortedCatalogSubjects();
 
   let selectedSubCount = 0;
   let totalTargetQs = 0;
@@ -5259,7 +5340,7 @@ function renderCustomMockModalBody() {
           <span class="custom-mock-check">${isSelected ? "✓" : ""}</span>
           <div class="custom-mock-sub-info">
             <span class="custom-mock-sub-title">${subName}</span>
-            <span class="custom-mock-sub-meta">${poolStats.setCount} Sets • ${poolStats.totalQuestions} Qs available</span>
+            <span class="custom-mock-sub-meta">${customMockConfig.poolFilter === "starred" ? `${poolStats.totalQuestions} Starred Qs available` : `${poolStats.setCount} Sets • ${poolStats.totalQuestions} Qs available`}</span>
           </div>
         </div>
         <select class="custom-mock-q-select" ${!isSelected || poolStats.totalQuestions === 0 ? "disabled" : ""} onchange="updateCustomMockSubjectCount('${safeSub}', this.value)">
@@ -5270,7 +5351,8 @@ function renderCustomMockModalBody() {
   }).join("");
 
   const durationMins = Math.max(5, Math.ceil(totalTargetQs * 0.6));
-  const canLaunch = selectedSubCount >= 2 && totalTargetQs >= 10;
+  const minRequiredQs = customMockConfig.poolFilter === "starred" ? 4 : 10;
+  const canLaunch = selectedSubCount >= 2 && totalTargetQs >= minRequiredQs;
 
   let sheet = modal.querySelector(".custom-mock-sheet");
   if (!sheet) {
@@ -5297,6 +5379,7 @@ function renderCustomMockModalBody() {
           <button type="button" class="yt-chip ${customMockConfig.poolFilter === "all" ? "active" : ""}" onclick="setCustomMockPoolFilter('all')">All Sets</button>
           <button type="button" class="yt-chip ${customMockConfig.poolFilter === "unattempted" ? "active" : ""}" onclick="setCustomMockPoolFilter('unattempted')">⚡ Unattempted</button>
           <button type="button" class="yt-chip ${customMockConfig.poolFilter === "attempted" ? "active" : ""}" onclick="setCustomMockPoolFilter('attempted')">🔄 Attempted</button>
+          <button type="button" class="yt-chip ${customMockConfig.poolFilter === "starred" ? "active" : ""}" onclick="setCustomMockPoolFilter('starred')">⭐ Starred Only</button>
         </div>
       </div>
       <div class="custom-mock-control-row">
@@ -5333,111 +5416,167 @@ window.launchCustomMultiSubjectMock = async function() {
   }
 
   try {
-    const subjects = Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())))
-      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-
-    const plan = [];
-    const pickedTestMetaMap = new Map();
-
-    subjects.forEach(subName => {
-      if (!customMockConfig.selectedSubjects[subName]) return;
-      const targetCount = customMockConfig.selectedSubjects[subName] || 25;
-      const poolStats = getCustomMockPoolStats(subName, customMockConfig.poolFilter);
-      if (!poolStats.matchingSets.length) return;
-
-      const shuffledSets = shuffleArray(poolStats.matchingSets);
-      const chosenSets = [];
-      let accumulated = 0;
-      for (const s of shuffledSets) {
-        chosenSets.push(s);
-        pickedTestMetaMap.set(String(s.test_id), s);
-        accumulated += (s.total_questions || 10);
-        if (accumulated >= targetCount + 10) break;
-      }
-      plan.push({ subName, targetCount, chosenSets });
-    });
-
-    if (plan.length < 2) {
-      throw new Error("Please select at least 2 subjects with available questions.");
-    }
-
-    const allTestIds = Array.from(pickedTestMetaMap.keys());
-    const { data: sectionsData, error: secErr } = await supabaseClient
-      .from("test_sections")
-      .select("id, test_id")
-      .in("test_id", allTestIds);
-    if (secErr || !sectionsData?.length) {
-      throw new Error("Could not load test sections for selected subjects.");
-    }
-
-    const sectionToTestId = new Map();
-    sectionsData.forEach(sec => {
-      if (!Array.from(sectionToTestId.values()).includes(String(sec.test_id))) {
-        sectionToTestId.set(String(sec.id), String(sec.test_id));
-      }
-    });
-
-    const sectionIds = Array.from(sectionToTestId.keys());
-    const { data: qRows, error: qErr } = await supabaseClient
-      .from("test_section_questions")
-      .select(`section_id, question_number, questions (id, content, options, correct_answer, explanation)`)
-      .in("section_id", sectionIds);
-    if (qErr || !qRows?.length) {
-      throw new Error("Could not load questions from selected sets.");
-    }
-
-    const questionsByTestId = new Map();
-    qRows.forEach(row => {
-      const tid = sectionToTestId.get(String(row.section_id));
-      if (!tid) return;
-      const q = Array.isArray(row.questions) ? row.questions[0] : row.questions;
-      if (!q) return;
-      if (!questionsByTestId.has(tid)) questionsByTestId.set(tid, []);
-      questionsByTestId.get(tid).push({ qNumRaw: row.question_number, q });
-    });
+    const subjects = getSortedCatalogSubjects();
 
     let compiledQuestions = [];
     const sectionsMeta = [];
     const seenQIds = new Set();
 
-    plan.forEach(({ subName, targetCount, chosenSets }) => {
-      const subPool = [];
-      chosenSets.forEach(catSet => {
-        const tid = String(catSet.test_id);
-        const rows = questionsByTestId.get(tid) || [];
-        rows.forEach(({ qNumRaw, q }) => {
-          const qIdStr = String(q.id);
-          if (seenQIds.has(qIdStr)) return;
-          seenQIds.add(qIdStr);
-          const opts = parseQuestionOptions(q.options);
-          subPool.push({
-            qNum: qNumRaw,
-            id: q.id,
-            subject: subName,
-            topic: (catSet.topic || "").trim(),
-            testId: tid,
-            testTitle: catSet.test_title || "",
-            content: q.content,
-            options: opts,
-            correctAnswer: getNormalizedCorrectAnswerId(q.correct_answer, opts),
-            explanation: q.explanation
-          });
-        });
+    if (customMockConfig.poolFilter === "starred") {
+      const starredPlan = [];
+      const allPickedMeta = [];
+      subjects.forEach(subName => {
+        if (!customMockConfig.selectedSubjects[subName]) return;
+        const targetCount = customMockConfig.selectedSubjects[subName] || 25;
+        const poolStats = getCustomMockPoolStats(subName, "starred");
+        if (!poolStats.starredItems?.length) return;
+        const picked = shuffleArray(poolStats.starredItems).slice(0, targetCount);
+        starredPlan.push({ subName, picked });
+        allPickedMeta.push(...picked);
       });
 
-      const pickedForSubject = shuffleArray(subPool).slice(0, targetCount);
-      if (pickedForSubject.length > 0) {
-        sectionsMeta.push({
-          name: subName,
-          startIndex: compiledQuestions.length,
-          count: pickedForSubject.length
-        });
-        compiledQuestions = compiledQuestions.concat(pickedForSubject);
+      if (starredPlan.length < 2) {
+        throw new Error("Please select at least 2 subjects with starred questions.");
       }
-    });
 
-    if (compiledQuestions.length < 5) {
-      throw new Error("Not enough unique questions found for this combination.");
+      await hydrateStarredQuestionIds(allPickedMeta.map(m => m.question_id));
+
+      starredPlan.forEach(({ subName, picked }) => {
+        const subQuestions = [];
+        picked.forEach((meta, i) => {
+          const qIdStr = String(meta.question_id);
+          if (seenQIds.has(qIdStr)) return;
+          const qData = _questionHydrationCache.get(qIdStr);
+          if (!qData) return;
+          seenQIds.add(qIdStr);
+          const opts = parseQuestionOptions(qData.options);
+          subQuestions.push({
+            qNum: i + 1,
+            id: String(qData.id),
+            subject: subName,
+            topic: meta.topic || "",
+            testId: meta.test_id || "",
+            testTitle: meta.test_title || "",
+            content: qData.content,
+            options: opts,
+            correctAnswer: getNormalizedCorrectAnswerId(qData.correct_answer, opts),
+            explanation: qData.explanation
+          });
+        });
+
+        if (subQuestions.length > 0) {
+          sectionsMeta.push({
+            name: subName,
+            startIndex: compiledQuestions.length,
+            count: subQuestions.length
+          });
+          compiledQuestions = compiledQuestions.concat(subQuestions);
+        }
+      });
+
+      if (compiledQuestions.length < 4) {
+        throw new Error("Not enough valid starred questions found across selected subjects.");
+      }
+    } else {
+      const plan = [];
+      const pickedTestMetaMap = new Map();
+
+      subjects.forEach(subName => {
+        if (!customMockConfig.selectedSubjects[subName]) return;
+        const targetCount = customMockConfig.selectedSubjects[subName] || 25;
+        const poolStats = getCustomMockPoolStats(subName, customMockConfig.poolFilter);
+        if (!poolStats.matchingSets.length) return;
+
+        const shuffledSets = shuffleArray(poolStats.matchingSets);
+        const chosenSets = [];
+        let accumulated = 0;
+        for (const s of shuffledSets) {
+          chosenSets.push(s);
+          pickedTestMetaMap.set(String(s.test_id), s);
+          accumulated += (s.total_questions || 10);
+          if (accumulated >= targetCount + 10) break;
+        }
+        plan.push({ subName, targetCount, chosenSets });
+      });
+
+      if (plan.length < 2) {
+        throw new Error("Please select at least 2 subjects with available questions.");
+      }
+
+      const allTestIds = Array.from(pickedTestMetaMap.keys());
+      const { data: sectionsData, error: secErr } = await supabaseClient
+        .from("test_sections")
+        .select("id, test_id")
+        .in("test_id", allTestIds);
+      if (secErr || !sectionsData?.length) {
+        throw new Error("Could not load test sections for selected subjects.");
+      }
+
+      const sectionToTestId = new Map();
+      sectionsData.forEach(sec => {
+        if (!Array.from(sectionToTestId.values()).includes(String(sec.test_id))) {
+          sectionToTestId.set(String(sec.id), String(sec.test_id));
+        }
+      });
+
+      const sectionIds = Array.from(sectionToTestId.keys());
+      const { data: qRows, error: qErr } = await supabaseClient
+        .from("test_section_questions")
+        .select(`section_id, question_number, questions (id, content, options, correct_answer, explanation)`)
+        .in("section_id", sectionIds);
+      if (qErr || !qRows?.length) {
+        throw new Error("Could not load questions from selected sets.");
+      }
+
+      const questionsByTestId = new Map();
+      qRows.forEach(row => {
+        const tid = sectionToTestId.get(String(row.section_id));
+        if (!tid) return;
+        const q = Array.isArray(row.questions) ? row.questions[0] : row.questions;
+        if (!q) return;
+        if (!questionsByTestId.has(tid)) questionsByTestId.set(tid, []);
+        questionsByTestId.get(tid).push({ qNumRaw: row.question_number, q });
+      });
+
+      plan.forEach(({ subName, targetCount, chosenSets }) => {
+        const subPool = [];
+        chosenSets.forEach(catSet => {
+          const tid = String(catSet.test_id);
+          const rows = questionsByTestId.get(tid) || [];
+          rows.forEach(({ qNumRaw, q }) => {
+            const qIdStr = String(q.id);
+            if (seenQIds.has(qIdStr)) return;
+            seenQIds.add(qIdStr);
+            const opts = parseQuestionOptions(q.options);
+            subPool.push({
+              qNum: qNumRaw,
+              id: q.id,
+              subject: subName,
+              topic: (catSet.topic || "").trim(),
+              testId: tid,
+              testTitle: catSet.test_title || "",
+              content: q.content,
+              options: opts,
+              correctAnswer: getNormalizedCorrectAnswerId(q.correct_answer, opts),
+              explanation: q.explanation
+            });
+          });
+        });
+
+        const pickedForSubject = shuffleArray(subPool).slice(0, targetCount);
+        if (pickedForSubject.length > 0) {
+          sectionsMeta.push({
+            name: subName,
+            startIndex: compiledQuestions.length,
+            count: pickedForSubject.length
+          });
+          compiledQuestions = compiledQuestions.concat(pickedForSubject);
+        }
+      });
+
+      if (compiledQuestions.length < 5) {
+        throw new Error("Not enough unique questions found for this combination.");
+      }
     }
 
     const isSectionsOrder = customMockConfig.orderMode === "sections";
@@ -5449,11 +5588,14 @@ window.launchCustomMultiSubjectMock = async function() {
     const totalQs = compiledQuestions.length;
     const durationMins = Math.max(5, Math.ceil(totalQs * 0.6));
     const subSummary = sectionsMeta.map(s => s.name).join(" • ");
+    const mockTitle = customMockConfig.poolFilter === "starred"
+      ? `Starred Mock (${sectionsMeta.length} Subjects)`
+      : `Custom Mock (${sectionsMeta.length} Subjects)`;
 
     closeCustomMockModal();
     mountExamSession({
       id: -6,
-      title: `Custom Mock (${sectionsMeta.length} Subjects)`,
+      title: mockTitle,
       subject: subSummary,
       sections: isSectionsOrder ? sectionsMeta : null,
       total_duration_minutes: durationMins
@@ -6448,9 +6590,10 @@ window.launchSubjectMistakeMode = function(mode = 'quiz') {
   }
 };
 
-window.launchStarredBankMode = async function(mode = "read", isTopicScoped = false) {
-  const starTel = getStarredTelemetry(activeSubject, activeStarredTopicFilter);
-  const pool = starTel.filteredStarred;
+window.launchStarredBankMode = async function(mode = "read", isTopicScoped = false, isCrossSubject = false) {
+  const pool = isCrossSubject
+    ? [...(userStarredQuestions || [])]
+    : getStarredTelemetry(activeSubject, activeStarredTopicFilter).filteredStarred;
   if (!pool.length) {
     return showAppNoticeModal("No Starred Questions", "Empty Starred Deck", "Tap ☆ on any question while studying to add it here.", "⭐", "Dismiss");
   }
@@ -6460,9 +6603,11 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
   const safeChunkIdx = Math.min(activeStarredChunkIndex, totalChunks - 1);
   const targetMetaList = pool.slice(safeChunkIdx * CHUNK_SIZE, (safeChunkIdx + 1) * CHUNK_SIZE);
   const setNum = safeChunkIdx + 1;
-  const scopeLabel = isTopicScoped ? activeStarredTopicFilter : (activeStarredTopicFilter !== "all" ? activeStarredTopicFilter : activeSubject);
+  const scopeLabel = isCrossSubject
+    ? "Cross-Subject"
+    : (isTopicScoped ? activeStarredTopicFilter : (activeStarredTopicFilter !== "all" ? activeStarredTopicFilter : activeSubject));
   const deckTitle = totalChunks > 1 ? `${scopeLabel} Starred - Set ${setNum}` : `${scopeLabel} Starred Questions`;
-  const virtualTestId = isTopicScoped ? -5 : -4;
+  const virtualTestId = isCrossSubject ? -7 : (isTopicScoped ? -5 : -4);
   const isExamMode = mode === "exam";
 
   // 1. Turant Target Screen khol kar Quantum Loader dikhayein
@@ -6512,27 +6657,7 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
 
   try {
     const loadStartTime = Date.now();
-    const missingIds = targetMetaList.map(m => String(m.question_id)).filter(id => !_questionHydrationCache.has(id));
-    if (missingIds.length > 0) {
-      const { data: freshRows, error } = await supabaseClient
-        .from("questions")
-        .select("id, content, options, correct_answer, explanation")
-        .in("id", missingIds);
-      if (error) throw error;
-      (freshRows || []).forEach(row => _questionHydrationCache.set(String(row.id), row));
-
-      const deadIds = missingIds.filter(id => !_questionHydrationCache.has(id));
-      if (deadIds.length > 0 && currentCandidate?.roll_number) {
-        const deadSet = new Set(deadIds);
-        deadIds.forEach(id => userStarredQuestionIdSet.delete(id));
-        userStarredQuestions = (userStarredQuestions || []).filter(s => !deadSet.has(String(s.question_id)));
-        appStorage.setJSON("cache_starred_questions_" + currentCandidate.roll_number, userStarredQuestions);
-        if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
-          renderTopicSets();
-        }
-        supabaseClient.from("starred_questions").delete().eq("student_roll", currentCandidate.roll_number).in("question_id", deadIds).then(() => {});
-      }
-    }
+    await hydrateStarredQuestionIds(targetMetaList.map(m => m.question_id));
 
     // Cached state mein bhi smooth 240ms loader transition rakhein
     const elapsed = Date.now() - loadStartTime;
@@ -6572,7 +6697,7 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
       mountExamSession({
         id: virtualTestId,
         title: deckTitle,
-        subject: activeSubject,
+        subject: isCrossSubject ? "Cross-Subject Starred" : activeSubject,
         topic: isTopicScoped ? activeStarredTopicFilter : "",
         total_duration_minutes: Math.max(3, Math.ceil(qCount * 0.6))
       }, qList, "Starred Revision");
@@ -6581,7 +6706,7 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
       const tEl = document.getElementById("practiceSetTitle");
       const subEl = document.getElementById("practiceMetaSub");
       if (tEl) { tEl.innerText = deckTitle; tEl.title = deckTitle; }
-      if (subEl) { subEl.innerText = `${activeSubject} • ${qCount} Starred (Set ${setNum} of ${totalChunks})`; }
+      if (subEl) { subEl.innerText = `${isCrossSubject ? "Cross-Subject" : activeSubject} • ${qCount} Starred (Set ${setNum} of ${totalChunks})`; }
       window.setPracticeMode(mode);
     }
   } catch (err) {
@@ -6604,7 +6729,7 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
 
 // 🚀 UNIFIED QUESTION SET LOADER (SHARED BY EXAM & PRACTICE ENGINES)
 async function fetchTestQuestionsPayload(testId) {
-  const setCat = catalogMap.get(String(testId)) || catalogData.find(c => String(c.test_id) === String(testId));
+  const setCat = catalogMap.get(String(testId));
   let tInfo = setCat ? { id: testId, title: setCat.test_title, total_duration_minutes: setCat.total_duration_minutes } : null;
   if (!tInfo) {
     const { data: fetchedTest, error: tErr } = await supabaseClient.from("tests").select("id, title, total_duration_minutes").eq("id", testId).maybeSingle();
@@ -6895,8 +7020,10 @@ window.confirmAndFinishExam = function() {
 
 // 🚀 CRITICAL FIX: INSTANT IN-MEMORY TELEMETRY RECORDING & ZERO-LAG UNIQUE ATTEMPT SYNC
 function renderScorecard() {
+  if (isExamFinished) return;
   isExamFinished = true;
   let correct = 0, incorrect = 0, unattempted = 0, statsPayload = [];
+  const starredCorrectIds = [];
   testQuestions.forEach((q, idx) => {
     const uAns = userResponses[idx]?.selected, st = userResponses[idx]?.status;
     const qSubj = q.subject || activeTest?.subject || activeSubject || "General Studies";
@@ -6906,12 +7033,14 @@ function renderScorecard() {
       // ⏭️ Skipped सवालों को Mistake Bank में नहीं भेजेंगे (Zero Flood & Streak Safe)
     } else if (isOptionMatching(uAns, q.correctAnswer)) { 
       correct++; 
+      if (q.id && isQuestionStarred(q.id)) starredCorrectIds.push(String(q.id));
       statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: st !== 4 }); 
     } else { 
       incorrect++; 
       statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: false }); 
     }
   });
+  window._pendingExamMasteredStarIds = Array.from(new Set(starredCorrectIds));
 
   const isSprintSession = Boolean(activeTest?.sprintSeconds > 0);
   setSprintTimerSetting(0);
@@ -7020,6 +7149,7 @@ function renderScorecard() {
             <tr><td>Accuracy</td><td>${actuallyAttemptedThisExam > 0 ? (((correct / actuallyAttemptedThisExam) * 100).toFixed(1)) : 0}%</td></tr>
           </tbody>
         </table>
+        ${window._pendingExamMasteredStarIds.length > 0 ? `<div id="examUnstarMasteredBar" style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px; margin-bottom:8px; border-radius:8px; background:var(--warning-bg-subtle); border:1px solid var(--warning-border);"><span style="font-size:11.5px; font-weight:700; color:var(--text-main);">⭐ <strong>${window._pendingExamMasteredStarIds.length}</strong> starred ${window._pendingExamMasteredStarIds.length === 1 ? "question" : "questions"} solved right</span><button type="button" id="btnExamUnstarMastered" onclick="triggerExamUnstarMastered()" style="height:28px; padding:0 11px; border-radius:6px; border:1px solid var(--success-border); background:var(--success-bg-subtle); color:var(--success-dark); font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">Unstar Mastered</button></div>` : ""}
         ${isSprintSession ? `<div style="font-size:11px; color:var(--tcs-blue-accent); background:var(--tcs-blue-bg-subtle); border:1px solid var(--tcs-blue-border-subtle); padding:6px 10px; border-radius:6px; text-align:center; font-weight:700; margin-bottom:6px;">⚡ Sprint Mode (${activeTest.sprintSeconds}s/Q) • Mistake Vault Shielded</div>` : ""}
         <div id="syncStatusMsg" style="font-size:12px; color:var(--tcs-blue-accent); text-align:center; font-weight:600; margin-top:8px;">Syncing results to database...</div>
       </div>
@@ -7105,7 +7235,7 @@ function renderScorecard() {
       if (att) await supabaseClient.from("daily_attendance").update({ total_minutes_spent: att.total_minutes_spent + tMins }).eq("id", att.id);
       else await supabaseClient.from("daily_attendance").insert({ student_roll: currentCandidate.roll_number, study_date: today, total_minutes_spent: tMins });
 
-      if (activeTest.id !== -4 && activeTest.id !== -5 && !isSprintSession && statsPayload.length) await syncMistakeBank(statsPayload);
+      if (activeTest.id !== -4 && activeTest.id !== -5 && activeTest.id !== -7 && !isSprintSession && statsPayload.length) await syncMistakeBank(statsPayload);
     } catch (e) { 
       console.error("Score Sync Error:", e); 
       const sMsg = document.getElementById("syncStatusMsg"); 
@@ -8563,8 +8693,9 @@ window.filterReadMode = function(t) {
 function renderQuizUI() {
   const container = document.getElementById("practiceContainer");
   if (!container) return;
+  const prevFilterScrollLeft = container.querySelector(".quiz-filter-strip")?.scrollLeft || 0;
   container.innerHTML = "";
-  const isMB = (document.getElementById("practiceSetTitle")?.innerText || "").includes("Mistake Bank");
+  const isMB = currentPracticeContext?.type === "mistake_bank";
 
   if (localQuizState.isFinished) {
     const totalQ = practiceQuestions.length;
@@ -8660,9 +8791,20 @@ function renderQuizUI() {
         <button type="button" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions">Priority (${priorityCount})</button>
         <button type="button" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')">Mistakes (${wrCount})</button>
         <button type="button" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')">Starred (${stCount})</button>
+        ${(() => {
+          const masteredStarCnt = practiceQuestions.filter((q, i) => localQuizState.answers[i]?.isCorrect && isQuestionStarred(q.id)).length;
+          return masteredStarCnt > 0
+            ? `<button type="button" class="quiz-chip-btn chip-unstar-mastered" onclick="triggerQuizUnstarMastered()" title="Remove starred status from questions answered correctly in this session">✨ Unstar Mastered (${masteredStarCnt})</button>`
+            : "";
+        })()}
       </div>
     `;
     container.appendChild(banner);
+    const newStrip = banner.querySelector(".quiz-filter-strip");
+    if (newStrip && prevFilterScrollLeft > 0) {
+      newStrip.scrollLeft = prevFilterScrollLeft;
+      requestAnimationFrame(() => { newStrip.scrollLeft = prevFilterScrollLeft; });
+    }
   }
 
   const quizFrag = document.createDocumentFragment();
@@ -8822,6 +8964,79 @@ window.toggleQuestionStar = async function(mode, idx, showBurst = false) {
     console.error("Starred question cloud sync failed:", err);
     showSelectionToast("⚠️ Sync failed: " + (err.message || "Check Supabase RLS"));
   }
+};
+
+window.unstarMasteredQuestionsBatch = async function(questionIds, onAfterUpdate = null) {
+  const targetIds = Array.from(new Set((questionIds || []).map(id => String(id)).filter(id => userStarredQuestionIdSet.has(id))));
+  if (!targetIds.length || !currentCandidate?.roll_number) return;
+
+  const roll = currentCandidate.roll_number;
+  const targetSet = new Set(targetIds);
+  const backupRecords = (userStarredQuestions || []).filter(s => targetSet.has(String(s.question_id))).map(s => ({ ...s }));
+
+  targetIds.forEach(id => userStarredQuestionIdSet.delete(id));
+  userStarredQuestions = (userStarredQuestions || []).filter(s => !targetSet.has(String(s.question_id)));
+  appStorage.setJSON("cache_starred_questions_" + roll, userStarredQuestions);
+
+  targetIds.forEach(qIdStr => {
+    document.querySelectorAll(`.btn-star-q[data-star-qid="${qIdStr}"]`).forEach(btn => {
+      btn.classList.remove("starred");
+      btn.title = "Star for Revision";
+    });
+  });
+
+  if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
+  if (document.getElementById("viewDashboard")?.style.display === "flex") renderHomePlaylists();
+  if (typeof onAfterUpdate === "function") onAfterUpdate();
+
+  const undoFn = async () => {
+    backupRecords.forEach(rec => userStarredQuestionIdSet.add(String(rec.question_id)));
+    userStarredQuestions = [
+      ...(userStarredQuestions || []).filter(s => !targetSet.has(String(s.question_id))),
+      ...backupRecords
+    ];
+    appStorage.setJSON("cache_starred_questions_" + roll, userStarredQuestions);
+    targetIds.forEach(qIdStr => {
+      document.querySelectorAll(`.btn-star-q[data-star-qid="${qIdStr}"]`).forEach(btn => {
+        btn.classList.add("starred");
+        btn.title = "Unstar Question";
+      });
+    });
+    if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
+    if (document.getElementById("viewDashboard")?.style.display === "flex") renderHomePlaylists();
+    if (typeof onAfterUpdate === "function") onAfterUpdate();
+    await supabaseClient.from("starred_questions").upsert(backupRecords.map(r => ({ ...r, student_roll: roll })), { onConflict: "student_roll,question_id" });
+    showSelectionToast(`Restored ${backupRecords.length} starred question${backupRecords.length === 1 ? "" : "s"}`);
+  };
+
+  showSelectionToast(`⭐ Unstarred ${targetIds.length} mastered question${targetIds.length === 1 ? "" : "s"}`, undoFn);
+
+  try {
+    await supabaseClient.from("starred_questions").delete().eq("student_roll", roll).in("question_id", targetIds);
+  } catch (err) {
+    console.error("Batch unstar sync error:", err);
+  }
+};
+
+window.triggerQuizUnstarMastered = function() {
+  const ids = practiceQuestions
+    .filter((q, idx) => localQuizState.answers[idx]?.isCorrect && isQuestionStarred(q.id))
+    .map(q => String(q.id));
+  unstarMasteredQuestionsBatch(ids, () => renderQuizUI());
+};
+
+window.triggerExamUnstarMastered = function() {
+  const ids = window._pendingExamMasteredStarIds || [];
+  if (!ids.length) return;
+  window._pendingExamMasteredStarIds = [];
+  unstarMasteredQuestionsBatch(ids, () => {
+    const bar = document.getElementById("examUnstarMasteredBar");
+    if (bar) {
+      bar.style.background = "var(--success-bg-subtle)";
+      bar.style.borderColor = "var(--success-border)";
+      bar.innerHTML = `<span style="font-size:11.5px; font-weight:800; color:var(--success-dark);">✓ ${ids.length} mastered ${ids.length === 1 ? "question" : "questions"} unstarred</span>`;
+    }
+  });
 };
 
 window.finishQuizSession = function(btnElement) {
