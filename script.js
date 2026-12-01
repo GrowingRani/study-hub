@@ -4401,7 +4401,7 @@ function buildCatalogSetCardHtml(testId, options = {}) {
       pi => String(pi.playlist_id) === String(targetPlaylistForSelection.id) && String(pi.test_id) === String(testId)
     );
     return `
-      <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button'))openMissionBriefingModal(${testId})">
+      <div class="set-tile yt-stage-card is-staging-card" data-test-id="${testId}" data-status="${meta.status}">
         <div class="yt-media-thumb">
           <span class="yt-media-sub-code">${subCode}</span>
           <span class="yt-media-q-pill">${meta.qCount} Qs</span>
@@ -4411,7 +4411,7 @@ function buildCatalogSetCardHtml(testId, options = {}) {
             <div class="set-tile-title-group"><div class="set-tile-title">${meta.title}</div></div>
           </div>
           <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
-          <button type="button" class="btn-bookmark-stage ${inTarget ? "saved" : ""}" id="btnStage_${testId}" onclick="toggleDirectStaging(${testId})">
+          <button type="button" class="btn-bookmark-stage ${inTarget ? "saved" : ""}" id="btnStage_${testId}" onclick="event.stopPropagation(); toggleDirectStaging(${testId}, this)">
             ${inTarget ? bookmarkFilledSvg : bookmarkOutlineSvg}
             <span class="stage-label">${inTarget ? "Saved to playlist" : "Save to playlist"}</span>
           </button>
@@ -4534,14 +4534,14 @@ window.cancelLibrarySelectionMode = async function() {
   autoExpandPlaylistCard(targetName);
 };
 
-window.toggleDirectStaging = async function(testId) {
+window.toggleDirectStaging = async function(testId, btnEl = null) {
   if (!librarySelectionMode || !targetPlaylistForSelection || !currentCandidate) return;
   const pId = targetPlaylistForSelection.id;
   const pName = targetPlaylistForSelection.name;
   const roll = currentCandidate.roll_number;
 
   const inTarget = userPlaylistItems.some(pi => String(pi.playlist_id) === String(pId) && String(pi.test_id) === String(testId));
-  const btn = document.getElementById(`btnStage_${testId}`);
+  const btn = btnEl || document.getElementById(`btnStage_${testId}`);
   if (inTarget) {
     userPlaylistItems = userPlaylistItems.filter(pi => !(pi.playlist_id === pId && String(pi.test_id) === String(testId)));
     if (btn) {
