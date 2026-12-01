@@ -231,7 +231,7 @@ body.dark-theme .pill-tier-apex { background: rgba(251, 191, 36, 0.14) !importan
 
 /* Stacked Folder List & Layered Thumbnails */
 .yt-folder-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.yt-folder-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 11px; background: var(--bg-panel); border: 1px solid var(--border-color); cursor: pointer; transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1); position: relative; user-select: none; }
+.yt-folder-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 11px; background: var(--bg-panel); border: 1px solid var(--border-color); cursor: pointer; transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1); position: relative; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .yt-folder-row:hover { background: var(--bg-surface-elevated); border-color: var(--border-hover); transform: translateX(2px); }
 .yt-folder-row.active-yt-playlist { background: var(--tcs-blue-bg-subtle); border-color: var(--tcs-blue-accent); box-shadow: var(--shadow-sm); }
 .yt-thumb-stack { position: relative; width: 84px; height: 50px; margin-top: 6px; flex-shrink: 0; }
@@ -258,7 +258,6 @@ body.dark-theme .pill-tier-apex { background: rgba(251, 191, 36, 0.14) !importan
 .yt-folder-alert { color: var(--warning-dark); font-weight: 800; }
 .btn-playlist-dots { background: transparent; border: none; color: var(--text-secondary); cursor: pointer; width: 32px; height: 32px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; transition: all 0.15s ease; line-height: 1; flex-shrink: 0; }
 .btn-playlist-dots:hover { background: var(--bg-surface-hover); color: var(--tcs-blue-accent); }
-.yt-folder-chevron { display: none; color: var(--text-muted); align-items: center; justify-content: center; flex-shrink: 0; }
 
 /* Right Main Stage Container & Dedicated YouTube Top Bar */
 .yt-playlist-stage { background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 14px; padding: 14px 20px 20px 20px; box-shadow: var(--shadow-sm); min-width: 0; width: 100%; box-sizing: border-box; }
@@ -428,19 +427,20 @@ body.dark-theme .btn-history-resume:hover, body.dark-theme .mode-quiz .btn-histo
 .btn-unpin-chip { width: 18px; height: 18px; border-radius: 50%; border: none; background: transparent; color: var(--text-muted); font-size: 11px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; flex-shrink: 0; transition: all 0.15s ease; }
 .btn-unpin-chip:hover { background: var(--danger-bg-subtle); color: var(--danger-dark); }
 
-.btn-pin-topic { width: 28px; height: 28px; border-radius: 50%; border: none; background: transparent; color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease; }
-.btn-pin-topic:hover { background: var(--bg-surface-hover); color: var(--text-main); }
-.btn-pin-topic:active { transform: scale(0.9); }
-.btn-pin-topic.pinned { color: #ef4444; background: rgba(239, 68, 68, 0.1); }
-.btn-pin-topic.pinned svg { fill: #ef4444; stroke: #b91c1c; }
+.btn-hero-pin-topic { width: 34px; height: 34px; padding: 0; border-radius: 50%; background: var(--bg-surface-elevated); color: var(--text-muted); border: 1px solid var(--border-color); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; outline: none; -webkit-tap-highlight-color: transparent; transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease; }
+@media (hover: hover) and (pointer: fine) {
+  .btn-hero-pin-topic:hover { border-color: var(--border-hover); background: var(--bg-surface-hover); color: var(--text-main); }
+}
+.btn-hero-pin-topic:active { transform: scale(0.9); }
+.btn-hero-pin-topic.pinned { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.38); color: #ef4444; }
+body.dark-theme .btn-hero-pin-topic.pinned { background: rgba(239, 68, 68, 0.16); border-color: rgba(248, 113, 113, 0.42); color: #f87171; }
+.btn-hero-pin-topic.pin-just-toggled svg, .pin-badge-pop { animation: pinElasticPop 0.32s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+@keyframes pinElasticPop { 0% { transform: scale(0.6); } 55% { transform: scale(1.22); } 100% { transform: scale(1); } }
 
-.btn-hero-pin-topic { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 13px; border-radius: 20px; background: var(--bg-surface-elevated); color: var(--text-main); border: 1px solid var(--border-color); font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: all 0.15s ease; }
-.btn-hero-pin-topic:hover { border-color: var(--border-hover); background: var(--bg-surface-hover); }
-.btn-hero-pin-topic.pinned { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.35); color: #dc2626; }
-body.dark-theme .btn-hero-pin-topic.pinned { color: #f87171; }
-
-.set-pin-badge { display: inline-flex; align-items: center; gap: 3px; background: rgba(239, 68, 68, 0.1); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.28); padding: 1.5px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 9px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; margin-bottom: 4px; width: fit-content; white-space: nowrap; }
-body.dark-theme .set-pin-badge { color: #f87171; }
+.yt-media-pin-badge, .yt-thumb-pin-badge { position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 4px; background: rgba(15, 23, 42, 0.85); display: inline-flex; align-items: center; justify-content: center; pointer-events: none; line-height: 1; }
+.yt-thumb-pin-badge { top: 4px; left: 4px; }
+.set-meta-pin-tag { color: #ef4444 !important; font-weight: 800 !important; font-size: 10.5px; gap: 4px !important; pointer-events: none; }
+body.dark-theme .set-meta-pin-tag { color: #f87171 !important; }
 /* ==========================================================================
    6. REPOSITORY / LIBRARY CATALOG & THEMED TOPIC ACCORDIONS
    ========================================================================== */
@@ -1697,7 +1697,7 @@ body.dark-theme .star-doubletap-burst.is-unstarred svg { stroke: #94a3b8; }
   .yt-stage-actions { width: 100% !important; justify-content: flex-start !important; gap: 8px !important; }
   .btn-yt-play-all { flex: 1 !important; justify-content: center !important; height: 36px !important; font-size: 12.5px !important; }
   .btn-yt-add-sets { height: 36px !important; }
-  .btn-yt-circle-add { width: 36px !important; height: 36px !important; }
+  .btn-yt-circle-add, .btn-hero-pin-topic { width: 36px !important; height: 36px !important; }
   .yt-stage-filter-bar { padding-bottom: 10px !important; margin-bottom: 10px !important; flex-wrap: nowrap !important; }
   .yt-hero-dots-desk, .yt-filter-search-pill { display: none !important; }
   .yt-playlist-stage .yt-stage-grid, .sets-card-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 9px !important; }
@@ -1737,7 +1737,6 @@ body.dark-theme .star-doubletap-burst.is-unstarred svg { stroke: #94a3b8; }
   .yt-lib-deck { display: flex !important; flex-direction: column !important; gap: 12px !important; }
   .yt-lib-rail { position: static !important; }
   .yt-lib-rail .yt-folder-name { white-space: normal !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; line-height: 1.3 !important; }
-  .yt-folder-chevron { display: inline-flex !important; }
   .yt-lib-deck.mobile-topic-open .yt-lib-rail { display: none !important; }
   .yt-lib-deck.mobile-topic-open .yt-playlist-stage { display: block !important; padding: 0 !important; border: none !important; background: transparent !important; box-shadow: none !important; border-radius: 0 !important; animation: libraryStageSlideIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
