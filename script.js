@@ -208,6 +208,22 @@ const crossIconSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none
 const threeDotsSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2.35"></circle><circle cx="12" cy="12" r="2.35"></circle><circle cx="12" cy="19" r="2.35"></circle></svg>`;
 const flagIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`;
 
+function getPinOutlineSvg(size = 15, isUnpin = false) {
+  const dim = size ? `width="${size}" height="${size}" ` : "";
+  return isUnpin
+    ? `<svg ${dim}viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"></line><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"></path><path d="M15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v1"></path></svg>`
+    : `<svg ${dim}viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`;
+}
+
+function getPinnedRedSvg(size = 12, strokeWidth = 1.3) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="#ef4444" stroke="#b91c1c" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></svg>`;
+}
+
+function getSearchIconSvg(size = 17) {
+  const dim = size ? `width="${size}" height="${size}" ` : "";
+  return `<svg ${dim}viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
+}
+
 // ==========================================================================
 // 3. GLOBAL STATE & APPLICATION ROUTING (LOOP-FREE ROUTING & EXIT ENGINE)
 // ==========================================================================
@@ -215,6 +231,10 @@ const MAIN_TABS = ['viewDashboard', 'viewLibrary', 'viewAnalytics', 'viewProfile
 
 let currentCandidate = null, catalogData = [], activeSubject = null, userAttemptHistory = [], userWeakQuestions = [], currentLang = "en";
 let userPlaylists = [], userPlaylistItems = [], dailyPerf = { total_questions_attempted: 0, is_century_hit: false, streak_count: 0, id: null };
+
+function getSystemPlaylist(name) {
+  return (userPlaylists || []).find(p => p.playlist_name === name);
+}
 let selectedTestForPlaylist = null, currentThreeDotsTestId = null, activePlaylistMenuTarget = null, pendingDeleteTarget = null, activeSubjectMenuTarget = null;
 let librarySelectionMode = false, targetPlaylistForSelection = null;
 let activeTest = null, testQuestions = [], practiceQuestions = [], currentIndex = 0, userResponses = {}, timeRemaining = 15 * 60, timerInterval = null, isExamFinished = false;
@@ -1464,7 +1484,7 @@ function start5PMEngine() {
 
     if (d.getHours() === 17 && !appStorage.get("5pm_alert_" + dateStr)) {
       const tomLoad = parseInt(appStorage.get("tomorrow_load_" + currentCandidate.roll_number, "0"));
-      const tomList = userPlaylists.find(p => p.playlist_name === 'Tomorrow');
+      const tomList = getSystemPlaylist('Tomorrow');
       const openTomorrowStaging = tomList ? () => enableLibrarySelectionMode(tomList.id, 'Tomorrow') : null;
 
       if (tomLoad === 0) {
@@ -1578,8 +1598,43 @@ window.handleCreatePlaylistSubmit = async function(e) {
   }
 };
 
-window.promptNewPlaylist = () => openCreatePlaylistModal(false);
 window.promptNewPlaylistFromSheet = () => openCreatePlaylistModal(true);
+
+function openAnchoredPopupMenu(anchorEl, menuEl, overlayEl, fallbackW = 160, fallbackH = 100, gap = 5, pad = 12) {
+  if (!anchorEl || !menuEl) return;
+  const btnRect = anchorEl.getBoundingClientRect();
+  menuEl.style.display = "block";
+  menuEl.style.zIndex = "3200";
+  if (overlayEl) {
+    overlayEl.style.display = "block";
+    overlayEl.style.zIndex = "3100";
+    overlayEl.style.pointerEvents = "auto";
+    overlayEl.classList.add("open");
+  }
+  const actualWidth = menuEl.offsetWidth || fallbackW;
+  let leftPos = btnRect.right - actualWidth;
+  if (leftPos + actualWidth > window.innerWidth - pad) leftPos = window.innerWidth - actualWidth - pad;
+  if (leftPos < pad) leftPos = pad;
+
+  const actualHeight = menuEl.offsetHeight || fallbackH;
+  let topPos = btnRect.bottom + gap;
+  if (topPos + actualHeight > window.innerHeight - pad) {
+    topPos = Math.max(pad, btnRect.top - actualHeight - gap);
+  }
+  menuEl.style.top = `${topPos}px`;
+  menuEl.style.left = `${leftPos}px`;
+}
+
+function closeAnchoredPopupMenu(menuId, overlayId) {
+  const menu = document.getElementById(menuId);
+  const overlay = document.getElementById(overlayId);
+  if (menu) menu.style.display = "none";
+  if (overlay) {
+    overlay.style.display = "none";
+    overlay.style.pointerEvents = "none";
+    overlay.classList.remove("open");
+  }
+}
 
 window.openPlaylistActionMenu = function(event, playlistId, playlistName, isSystem = false) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
@@ -1609,35 +1664,11 @@ window.openPlaylistActionMenu = function(event, playlistId, playlistName, isSyst
     if (btnDel) btnDel.style.display = "flex"; 
   }
 
-  const btnRect = event.currentTarget.getBoundingClientRect();
-  menu.style.display = "block"; 
-  menu.style.zIndex = "3200"; 
-  if (overlay) { 
-    overlay.style.display = "block"; 
-    overlay.style.zIndex = "3100"; 
-    overlay.style.pointerEvents = "auto"; 
-    overlay.classList.add("open"); 
-  }
-  const actualWidth = menu.offsetWidth || 160;
-  let leftPos = btnRect.right - actualWidth;
-  if (leftPos + actualWidth > window.innerWidth - 12) leftPos = window.innerWidth - actualWidth - 12;
-  if (leftPos < 12) leftPos = 12;
-
-  const actualHeight = menu.offsetHeight || 100;
-  let topPos = btnRect.bottom + 5;
-  if (topPos + actualHeight > window.innerHeight - 12) topPos = Math.max(12, btnRect.top - actualHeight - 5);
-  menu.style.top = `${topPos}px`;
-  menu.style.left = `${leftPos}px`;
+  openAnchoredPopupMenu(event.currentTarget, menu, overlay, 160, 100);
 };
 
 window.closePlaylistActionMenu = function() {
-  const menu = document.getElementById("playlistActionMenu"), overlay = document.getElementById("playlistActionMenuOverlay");
-  if (menu) menu.style.display = "none";
-  if (overlay) { 
-    overlay.style.display = "none"; 
-    overlay.style.pointerEvents = "none"; 
-    overlay.classList.remove("open"); 
-  }
+  closeAnchoredPopupMenu("playlistActionMenu", "playlistActionMenuOverlay");
   activePlaylistMenuTarget = null;
 };
 
@@ -2784,9 +2815,9 @@ async function fetchPlaylistsAndCheckRollover() {
     // 🚀 Date-Aware Smart Rollover Engine (Only Truly Unattempted Sets go to Backlog)
     const serverLastRollover = currentCandidate?.last_rollover_date;
     if (serverLastRollover !== todayStr && !isSunday()) {
-      const todayList = userPlaylists.find(p => p.playlist_name === 'Today');
-      const tomorrowList = userPlaylists.find(p => p.playlist_name === 'Tomorrow');
-      const weekList = userPlaylists.find(p => p.playlist_name === 'This Week');
+      const todayList = getSystemPlaylist('Today');
+      const tomorrowList = getSystemPlaylist('Tomorrow');
+      const weekList = getSystemPlaylist('This Week');
 
       if (todayList && tomorrowList) {
         const targetRolloverDate = serverLastRollover || getLocalDateString(new Date(Date.now() - 86400000));
@@ -3085,9 +3116,8 @@ window.toggleStarSet = async function(event, testId) {
   const btnEl = event?.currentTarget;
   if (btnEl) btnEl.blur();
 
-  const starredList = userPlaylists.find(p => p.playlist_name === 'Starred Sets');
+  const starredList = getSystemPlaylist('Starred Sets');
   if (!starredList || !currentCandidate) return;
-
   if (typeof navigator !== "undefined" && navigator.vibrate) {
     try { navigator.vibrate(10); } catch (e) {}
   }
@@ -3181,7 +3211,7 @@ async function renderHomePlaylists() {
 
     // 🚀 2. CALCULATE TOMORROW LOAD & RESOLVE ACTIVE PLAYLIST
     let tomorrowLoad = 0;
-    const tomorrowList = userPlaylists.find(p => p.playlist_name === "Tomorrow");
+    const tomorrowList = getSystemPlaylist("Tomorrow");
     if (tomorrowList) {
       userPlaylistItems.filter(pi => pi.playlist_id === tomorrowList.id).forEach(i => {
         const c = catalogMap.get(String(i.test_id));
@@ -3190,7 +3220,7 @@ async function renderHomePlaylists() {
     }
 
     const orderedPlaylists = [
-      ...["Today", "Tomorrow", "This Week", "Starred Sets"].map(n => userPlaylists.find(p => p.playlist_name === n)).filter(Boolean),
+      ...["Today", "Tomorrow", "This Week", "Starred Sets"].map(n => getSystemPlaylist(n)).filter(Boolean),
       ...userPlaylists.filter(p => !["Today", "Tomorrow", "This Week", "Starred Sets"].includes(p.playlist_name))
     ];
 
@@ -3269,42 +3299,35 @@ async function renderHomePlaylists() {
       ];
 
       const pNameEsc = activePl.playlist_name.replace(/'/g, "\\'");
-      const searchSvg = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
-      const stageTopBarHtml = `
-        <div class="yt-stage-topbar">
-          <div class="yt-stage-topbar-left">
-            <button type="button" class="btn-yt-stage-back" onclick="closeMobilePlaylistStage()" title="Back to Playlists">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-            </button>
-          </div>
-          <div class="yt-stage-search-wrap ${isYtStageSearchOpen ? "open" : ""}" id="ytStageSearchWrap">
-            ${searchSvg}
-            <input type="text" id="ytStageSearchInput" class="yt-stage-search-input" placeholder="Search in ${vis.label}..." value="${ytStageSearchQuery.replace(/"/g, "&quot;")}" oninput="filterYtStageSets(this.value)" />
-            <button type="button" class="btn-yt-search-clear" onclick="toggleYtStageSearch(false)" title="Close Search">✕</button>
-          </div>
-          <div class="yt-stage-topbar-right">
-            <button type="button" id="btnYtStageSearchOpen" class="btn-yt-stage-icon" style="display:${isYtStageSearchOpen ? "none" : "inline-flex"};" onclick="toggleYtStageSearch(true)" title="Search Sets">${searchSvg}</button>
-            <button type="button" class="btn-playlist-dots" onclick="openPlaylistActionMenu(event, '${activePl.id}', '${pNameEsc}', ${isSys})" title="Playlist Options">${threeDotsSvg}</button>
-          </div>
-        </div>
-      `;
+      const searchSvg = getSearchIconSvg(17);
+      const stageTopBarHtml = buildStageTopBarHtml({
+        isOpen: isYtStageSearchOpen,
+        wrapId: "ytStageSearchWrap",
+        inputId: "ytStageSearchInput",
+        openBtnId: "btnYtStageSearchOpen",
+        placeholder: `Search in ${vis.label}...`,
+        query: ytStageSearchQuery,
+        backOnclick: "closeMobilePlaylistStage()",
+        backTitle: "Back to Playlists",
+        oninputFn: "filterYtStageSets",
+        closeOnclick: "toggleYtStageSearch(false)",
+        openOnclick: "toggleYtStageSearch(true)",
+        extraRightHtml: `<button type="button" class="btn-playlist-dots" onclick="openPlaylistActionMenu(event, '${activePl.id}', '${pNameEsc}', ${isSys})" title="Playlist Options">${threeDotsSvg}</button>`
+      });
 
-      const stageFilterBarHtml = `
-        <div class="yt-stage-filter-bar">
-          <div class="yt-stage-filter-chips">
-            <button type="button" class="yt-chip btn-yt-sort-pill ${ytStageSort !== "default" ? "has-active-sort" : ""}" onclick="openStageSortSheet('dashboard')" title="Sort Sets">${sortArrowsSvg}<span>${getSortPillLabel(ytStageSort)}</span></button>
-            <button type="button" class="yt-chip ${ytStageFilter === "all" ? "active" : ""}" onclick="setYtStageFilter('all')">All (${items.length})</button>
-            <button type="button" class="yt-chip ${ytStageFilter === "unattempted" ? "active" : ""}" onclick="setYtStageFilter('unattempted')">Unattempted (${unattCnt})</button>
-            <button type="button" class="yt-chip ${ytStageFilter === "revise" ? "active" : ""}" onclick="setYtStageFilter('revise')">Revise (${revCnt})</button>
-            <button type="button" class="yt-chip ${ytStageFilter === "mastered" ? "active" : ""}" onclick="setYtStageFilter('mastered')">Mastered (${mastCnt})</button>
-          </div>
-          <div class="yt-filter-search-pill">
-            ${searchSvg}
-            <input type="text" id="ytDeskStageSearchInput" class="yt-filter-search-input" placeholder="Search sets..." value="${ytStageSearchQuery.replace(/"/g, "&quot;")}" oninput="filterYtStageSets(this.value)" />
-            <button type="button" class="btn-yt-filter-clear" id="btnYtDeskSearchClear" style="display:${ytStageSearchQuery ? "inline-flex" : "none"};" onclick="clearDeskYtStageSearch()" title="Clear Search">✕</button>
-          </div>
-        </div>
-      `;
+      const stageFilterBarHtml = buildStageFilterBarHtml({
+        scope: "dashboard",
+        sortKey: ytStageSort,
+        filterKey: ytStageFilter,
+        filterFnName: "setYtStageFilter",
+        counts: { all: items.length, unattempted: unattCnt, revise: revCnt, mastered: mastCnt },
+        searchQuery: ytStageSearchQuery,
+        deskInputId: "ytDeskStageSearchInput",
+        filterSearchFnName: "filterYtStageSets",
+        deskClearId: "btnYtDeskSearchClear",
+        clearSearchFnName: "clearDeskYtStageSearch",
+        searchSvg
+      });
 
       let heroTelemetryHtml = "";
       if (isToday && items.length > 0) {
@@ -3833,25 +3856,7 @@ function sortStageSetEntries(entries, sortKey, getTestIdFn) {
 window.openStageSortSheet = function(scope = "dashboard") {
   activeSortSheetScope = scope;
   const activeKey = scope === "library" ? libStageSort : ytStageSort;
-
-  let overlay = document.getElementById("stageSortBottomSheetOverlay");
-  let sheet = document.getElementById("stageSortBottomSheet");
-
-  if (!overlay) {
-    overlay = document.createElement("div");
-    overlay.id = "stageSortBottomSheetOverlay";
-    overlay.className = "drawer-overlay";
-    overlay.onclick = closeStageSortSheet;
-    document.body.appendChild(overlay);
-  }
-
-  if (!sheet) {
-    sheet = document.createElement("div");
-    sheet.id = "stageSortBottomSheet";
-    sheet.className = "playlist-bottom-sheet";
-    document.body.appendChild(sheet);
-  }
-
+  const { overlay, sheet } = openBottomSheetDrawer("stageSortBottomSheetOverlay", "stageSortBottomSheet", closeStageSortSheet);
   const checkSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
 
   sheet.innerHTML = `
@@ -3882,32 +3887,10 @@ window.openStageSortSheet = function(scope = "dashboard") {
     </div>
   `;
 
-  overlay.style.display = "block";
-  overlay.style.pointerEvents = "auto";
-  overlay.classList.add("open");
-  sheet.style.visibility = "visible";
-  requestAnimationFrame(() => {
-    sheet.style.bottom = "0";
-  });
+  showBottomSheetDrawer(overlay, sheet);
 };
 
-window.closeStageSortSheet = function() {
-  const overlay = document.getElementById("stageSortBottomSheetOverlay");
-  const sheet = document.getElementById("stageSortBottomSheet");
-  if (sheet) {
-    sheet.style.bottom = "-100%";
-    setTimeout(() => {
-      if (sheet.style.bottom === "-100%") sheet.style.visibility = "hidden";
-    }, 300);
-  }
-  if (overlay) {
-    overlay.classList.remove("open");
-    overlay.style.pointerEvents = "none";
-    setTimeout(() => {
-      if (!overlay.classList.contains("open")) overlay.style.display = "none";
-    }, 250);
-  }
-};
+window.closeStageSortSheet = () => closeBottomSheetDrawer("stageSortBottomSheetOverlay", "stageSortBottomSheet");
 
 window.applyStageSortOption = function(sortKey) {
   closeStageSortSheet();
@@ -3920,6 +3903,183 @@ window.applyStageSortOption = function(sortKey) {
   }
 };
 
+const STAGE_SEARCH_CONFIG = {
+  dashboard: {
+    getOpen: () => isYtStageSearchOpen,
+    setOpen: (v) => { isYtStageSearchOpen = v; },
+    getQuery: () => ytStageSearchQuery,
+    setQuery: (v) => { ytStageSearchQuery = v; },
+    wrapId: "ytStageSearchWrap",
+    triggerId: "btnYtStageSearchOpen",
+    mobInputId: "ytStageSearchInput",
+    deskInputId: "ytDeskStageSearchInput",
+    deskClearId: "btnYtDeskSearchClear",
+    gridSelector: ".yt-playlist-stage .yt-stage-grid",
+    cardSelector: ".swipe-item-wrapper",
+    emptyId: "ytStageSearchEmpty",
+    getEmptyAnchor: (grid) => grid.querySelector(".btn-create-playlist-trigger") || null,
+    matchCard: (wrapper, q) => {
+      const tid = wrapper.getAttribute("data-test-id");
+      const cat = catalogMap.get(String(tid));
+      const title = (wrapper.querySelector(".set-tile-title")?.innerText || cat?.test_title || "").toLowerCase();
+      const subj = (cat?.subject || "").toLowerCase();
+      const topic = (cat?.topic || "").toLowerCase();
+      return !q || title.includes(q) || subj.includes(q) || topic.includes(q);
+    }
+  },
+  library: {
+    getOpen: () => isLibTopicSearchOpen,
+    setOpen: (v) => { isLibTopicSearchOpen = v; },
+    getQuery: () => libTopicSearchQuery,
+    setQuery: (v) => { libTopicSearchQuery = v; },
+    wrapId: "ytLibTopicSearchWrap",
+    triggerId: "btnYtLibTopicSearchOpen",
+    mobInputId: "ytLibTopicSearchInput",
+    deskInputId: "ytLibDeskSearchInput",
+    deskClearId: "btnLibDeskSearchClear",
+    gridSelector: "#ytLibStage .yt-stage-grid",
+    cardSelector: ".set-tile",
+    emptyId: "ytLibTopicSearchEmpty",
+    getEmptyAnchor: () => null,
+    matchCard: (tile, q) => {
+      const title = (tile.querySelector(".set-tile-title")?.innerText || "").toLowerCase();
+      return !q || title.includes(q);
+    }
+  }
+};
+
+function toggleStageSearchByScope(scope, openState) {
+  const cfg = STAGE_SEARCH_CONFIG[scope];
+  if (!cfg) return;
+  const nextOpen = typeof openState === "boolean" ? openState : !cfg.getOpen();
+  cfg.setOpen(nextOpen);
+  if (!nextOpen) cfg.setQuery("");
+
+  const wrap = document.getElementById(cfg.wrapId);
+  const triggerBtn = document.getElementById(cfg.triggerId);
+  const inp = document.getElementById(cfg.mobInputId);
+  if (wrap) wrap.classList.toggle("open", nextOpen);
+  if (triggerBtn) triggerBtn.style.display = nextOpen ? "none" : "inline-flex";
+  if (nextOpen && inp) {
+    inp.value = cfg.getQuery();
+    setTimeout(() => inp.focus(), 40);
+  } else {
+    filterStageSetsByScope(scope, "");
+  }
+}
+
+function clearDeskStageSearchByScope(scope) {
+  const cfg = STAGE_SEARCH_CONFIG[scope];
+  if (!cfg) return;
+  const deskInp = document.getElementById(cfg.deskInputId);
+  if (deskInp) {
+    deskInp.value = "";
+    deskInp.focus();
+  }
+  filterStageSetsByScope(scope, "");
+}
+
+function filterStageSetsByScope(scope, rawQuery) {
+  const cfg = STAGE_SEARCH_CONFIG[scope];
+  if (!cfg) return;
+  const normalized = String(rawQuery || "");
+  cfg.setQuery(normalized);
+  const q = normalized.trim().toLowerCase();
+
+  const deskClear = document.getElementById(cfg.deskClearId);
+  if (deskClear) deskClear.style.display = q ? "inline-flex" : "none";
+
+  const grid = document.querySelector(cfg.gridSelector);
+  if (!grid) return;
+
+  let visible = 0;
+  grid.querySelectorAll(cfg.cardSelector).forEach(el => {
+    const matched = cfg.matchCard(el, q);
+    el.style.display = matched ? "" : "none";
+    if (matched) visible++;
+  });
+
+  let emptyEl = document.getElementById(cfg.emptyId);
+  if (q && visible === 0) {
+    if (!emptyEl) {
+      emptyEl = document.createElement("div");
+      emptyEl.id = cfg.emptyId;
+      emptyEl.style.cssText = "text-align:center; padding:26px 14px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;";
+      grid.insertBefore(emptyEl, cfg.getEmptyAnchor(grid));
+    }
+    emptyEl.innerText = `No sets found matching "${normalized.trim()}"`;
+  } else if (emptyEl) {
+    emptyEl.remove();
+  }
+}
+
+function buildStageTopBarHtml({
+  isOpen,
+  wrapId,
+  inputId,
+  openBtnId,
+  placeholder,
+  query,
+  backOnclick,
+  backTitle,
+  oninputFn,
+  closeOnclick,
+  openOnclick,
+  extraRightHtml = ""
+}) {
+  const searchSvg = getSearchIconSvg(17);
+  return `
+    <div class="yt-stage-topbar">
+      <div class="yt-stage-topbar-left">
+        <button type="button" class="btn-yt-stage-back" onclick="${backOnclick}" title="${backTitle}">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+        </button>
+      </div>
+      <div class="yt-stage-search-wrap ${isOpen ? "open" : ""}" id="${wrapId}">
+        ${searchSvg}
+        <input type="text" id="${inputId}" class="yt-stage-search-input" placeholder="${placeholder}" value="${query.replace(/"/g, "&quot;")}" oninput="${oninputFn}(this.value)" />
+        <button type="button" class="btn-yt-search-clear" onclick="${closeOnclick}" title="Close Search">✕</button>
+      </div>
+      <div class="yt-stage-topbar-right">
+        <button type="button" id="${openBtnId}" class="btn-yt-stage-icon" style="display:${isOpen ? "none" : "inline-flex"};" onclick="${openOnclick}" title="Search Sets">${searchSvg}</button>
+        ${extraRightHtml}
+      </div>
+    </div>
+  `;
+}
+
+function buildStageFilterBarHtml({
+  scope,
+  sortKey,
+  filterKey,
+  filterFnName,
+  counts,
+  searchQuery,
+  deskInputId,
+  filterSearchFnName,
+  deskClearId,
+  clearSearchFnName,
+  searchSvg = getSearchIconSvg(17)
+}) {
+  const safeQuery = String(searchQuery || "");
+  return `
+    <div class="yt-stage-filter-bar">
+      <div class="yt-stage-filter-chips">
+        <button type="button" class="yt-chip btn-yt-sort-pill ${sortKey !== "default" ? "has-active-sort" : ""}" onclick="openStageSortSheet('${scope}')" title="Sort Sets">${sortArrowsSvg}<span>${getSortPillLabel(sortKey)}</span></button>
+        <button type="button" class="yt-chip ${filterKey === "all" ? "active" : ""}" onclick="${filterFnName}('all')">All (${counts.all})</button>
+        <button type="button" class="yt-chip ${filterKey === "unattempted" ? "active" : ""}" onclick="${filterFnName}('unattempted')">Unattempted (${counts.unattempted})</button>
+        <button type="button" class="yt-chip ${filterKey === "revise" ? "active" : ""}" onclick="${filterFnName}('revise')">Revise (${counts.revise})</button>
+        <button type="button" class="yt-chip ${filterKey === "mastered" ? "active" : ""}" onclick="${filterFnName}('mastered')">Mastered (${counts.mastered})</button>
+      </div>
+      <div class="yt-filter-search-pill">
+        ${searchSvg}
+        <input type="text" id="${deskInputId}" class="yt-filter-search-input" placeholder="Search sets..." value="${safeQuery.replace(/"/g, "&quot;")}" oninput="${filterSearchFnName}(this.value)" />
+        <button type="button" class="btn-yt-filter-clear" id="${deskClearId}" style="display:${safeQuery ? "inline-flex" : "none"};" onclick="${clearSearchFnName}()" title="Clear Search">✕</button>
+      </div>
+    </div>
+  `;
+}
+
 window.setYtPlaylistFilter = function(filterKey) {
   ytPlaylistFilter = filterKey || "all";
   renderHomePlaylists();
@@ -3930,64 +4090,9 @@ window.setYtStageFilter = function(filterKey) {
   renderHomePlaylists();
 };
 
-window.toggleYtStageSearch = function(openState) {
-  isYtStageSearchOpen = typeof openState === "boolean" ? openState : !isYtStageSearchOpen;
-  if (!isYtStageSearchOpen) ytStageSearchQuery = "";
-  const wrap = document.getElementById("ytStageSearchWrap");
-  const triggerBtn = document.getElementById("btnYtStageSearchOpen");
-  const inp = document.getElementById("ytStageSearchInput");
-  if (wrap) wrap.classList.toggle("open", isYtStageSearchOpen);
-  if (triggerBtn) triggerBtn.style.display = isYtStageSearchOpen ? "none" : "inline-flex";
-  if (isYtStageSearchOpen && inp) {
-    inp.value = ytStageSearchQuery;
-    setTimeout(() => inp.focus(), 40);
-  } else {
-    filterYtStageSets("");
-  }
-};
-
-window.clearDeskYtStageSearch = function() {
-  const deskInp = document.getElementById("ytDeskStageSearchInput");
-  if (deskInp) {
-    deskInp.value = "";
-    deskInp.focus();
-  }
-  filterYtStageSets("");
-};
-
-window.filterYtStageSets = function(rawQuery) {
-  ytStageSearchQuery = String(rawQuery || "");
-  const q = ytStageSearchQuery.trim().toLowerCase();
-  const deskClear = document.getElementById("btnYtDeskSearchClear");
-  if (deskClear) deskClear.style.display = q ? "inline-flex" : "none";
-  const grid = document.querySelector(".yt-playlist-stage .yt-stage-grid");
-  if (!grid) return;
-
-  let visibleCards = 0;
-  grid.querySelectorAll(".swipe-item-wrapper").forEach(wrapper => {
-    const tid = wrapper.getAttribute("data-test-id");
-    const cat = catalogMap.get(String(tid));
-    const title = (wrapper.querySelector(".set-tile-title")?.innerText || cat?.test_title || "").toLowerCase();
-    const subj = (cat?.subject || "").toLowerCase();
-    const topic = (cat?.topic || "").toLowerCase();
-    const matched = !q || title.includes(q) || subj.includes(q) || topic.includes(q);
-    wrapper.style.display = matched ? "" : "none";
-    if (matched) visibleCards++;
-  });
-
-  let emptyEl = document.getElementById("ytStageSearchEmpty");
-  if (q && visibleCards === 0) {
-    if (!emptyEl) {
-      emptyEl = document.createElement("div");
-      emptyEl.id = "ytStageSearchEmpty";
-      emptyEl.style.cssText = "text-align:center; padding:26px 14px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;";
-      grid.insertBefore(emptyEl, grid.querySelector(".btn-create-playlist-trigger") || null);
-    }
-    emptyEl.innerText = `No sets found matching "${ytStageSearchQuery.trim()}"`;
-  } else if (emptyEl) {
-    emptyEl.remove();
-  }
-};
+window.toggleYtStageSearch = (openState) => toggleStageSearchByScope("dashboard", openState);
+window.clearDeskYtStageSearch = () => clearDeskStageSearchByScope("dashboard");
+window.filterYtStageSets = (rawQuery) => filterStageSetsByScope("dashboard", rawQuery);
 
 window.selectDashboardPlaylist = function(pId) {
   if (String(activeDashboardPlaylistId) !== String(pId)) {
@@ -4059,9 +4164,8 @@ window.moveSetToToday = async function(event, fromPlaylistId, testId) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
   if (!currentCandidate) return;
   const roll = currentCandidate.roll_number;
-  const todayList = userPlaylists.find(p => p.playlist_name === "Today");
+  const todayList = getSystemPlaylist("Today");
   if (!todayList || String(todayList.id) === String(fromPlaylistId)) return;
-
   const numTestId = Number(testId) || testId;
   const alreadyInToday = userPlaylistItems.some(pi => String(pi.playlist_id) === String(todayList.id) && String(pi.test_id) === String(numTestId));
   const backupItems = userPlaylistItems.map(pi => ({ ...pi }));
@@ -4096,18 +4200,50 @@ window.moveSetToToday = async function(event, fromPlaylistId, testId) {
   }
 };
 
-function renderStageSetCardHtml(item, pName, isStagingQueue = false) {
-  const testId = item.test_id;
+function buildCatalogSetCardHtml(testId, options = {}) {
+  const {
+    fallbackSubject = "",
+    isRollover = false,
+    playlistContext = null,
+    isStagingQueue = false,
+    isSelectionMode = false
+  } = options;
+
   const meta = getSetScoreMeta(testId);
   if (!meta.setCat) return "";
 
-  const subj = (meta.setCat.subject || "GEN").trim();
+  const subj = (meta.setCat.subject || fallbackSubject || "GEN").trim();
   const subCode = subj.substring(0, 4).toUpperCase();
+
+  if (isSelectionMode) {
+    const inTarget = targetPlaylistForSelection && userPlaylistItems.some(
+      pi => String(pi.playlist_id) === String(targetPlaylistForSelection.id) && String(pi.test_id) === String(testId)
+    );
+    return `
+      <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button'))openMissionBriefingModal(${testId})">
+        <div class="yt-media-thumb">
+          <span class="yt-media-sub-code">${subCode}</span>
+          <span class="yt-media-q-pill">${meta.qCount} Qs</span>
+        </div>
+        <div class="yt-stage-card-body">
+          <div class="set-tile-header">
+            <div class="set-tile-title-group"><div class="set-tile-title">${meta.title}</div></div>
+          </div>
+          <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
+          <button type="button" class="btn-bookmark-stage ${inTarget ? "saved" : ""}" id="btnStage_${testId}" onclick="toggleDirectStaging(${testId})">
+            ${inTarget ? bookmarkFilledSvg : bookmarkOutlineSvg}
+            <span class="stage-label">${inTarget ? "Saved to playlist" : "Save to playlist"}</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
   const isPinned = isSetPinned(testId);
   const pinBadge = isPinned
-    ? `<span class="set-pin-icon" title="Pinned to Top" style="display:inline-flex; align-items:center; color:#ef4444; flex-shrink:0;"><svg width="12" height="12" viewBox="0 0 24 24" fill="#ef4444" stroke="#b91c1c" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></svg></span>`
+    ? `<span class="set-pin-icon" title="Pinned to Top" style="display:inline-flex; align-items:center; color:#ef4444; flex-shrink:0;">${getPinnedRedSvg(12, 1.3)}</span>`
     : "";
-  const isRoll = item.is_rollover ? `<span class="set-rollover-tag">⚠️ ROLLOVER</span>` : "";
+  const isRoll = isRollover ? `<span class="set-rollover-tag">⚠️ ROLLOVER</span>` : "";
 
   let scoreLine = `<span style="color:var(--text-muted);">${meta.duration}m • Untested</span>`;
   if (meta.isAtt && meta.attempts.length > 0) {
@@ -4115,49 +4251,68 @@ function renderStageSetCardHtml(item, pName, isStagingQueue = false) {
     scoreLine = `<span style="color:${meta.bestPct >= 100 ? 'var(--success-dark)' : 'var(--warning-dark)'}; font-weight:700;">★ ${fmtBest}/${meta.maxMarks} (${Math.round(meta.bestPct)}%)</span>`;
   }
 
-  const starredPl = userPlaylists.find(p => p.playlist_name === "Starred Sets");
+  const starredPl = getSystemPlaylist("Starred Sets");
   const isStarred = starredPl && userPlaylistItems.some(pi => pi.playlist_id === starredPl.id && String(pi.test_id) === String(testId));
-  const pNameSafe = pName.replace(/'/g, "\\'");
 
-  const footerRight = isStagingQueue
-    ? `<button type="button" class="btn-move-today" onclick="moveSetToToday(event, '${item.playlist_id}', ${testId})">Move to Today ➔</button>`
+  const pNameSafe = playlistContext ? playlistContext.name.replace(/'/g, "\\'") : "";
+  const threeDotsOnclick = playlistContext
+    ? `openThreeDotsMenu(event, ${testId}, '${playlistContext.id}', '${pNameSafe}')`
+    : `openThreeDotsMenu(event, ${testId}, null, null)`;
+
+  const footerRight = (playlistContext && isStagingQueue)
+    ? `<button type="button" class="btn-move-today" onclick="moveSetToToday(event, '${playlistContext.id}', ${testId})">Move to Today ➔</button>`
     : `<span class="yt-quiet-cta">${meta.isAtt ? "Retake →" : "Start →"}</span>`;
 
-  return `
-    <div class="swipe-item-wrapper" data-test-id="${testId}" data-playlist-id="${item.playlist_id}">
-      <div class="swipe-action-backdrop" onclick="executeSwipeRemove('${item.playlist_id}', ${testId}, '${pNameSafe}', this)">
-        <span class="swipe-action-label">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
-          <span>Remove</span>
-        </span>
+  const cardHtml = `
+    <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
+      <div class="yt-media-thumb">
+        <span class="yt-media-sub-code">${subCode}</span>
+        <span class="yt-media-q-pill">${meta.qCount} Qs</span>
       </div>
-      <div class="set-tile yt-stage-card ${isPinned ? "is-pinned-set" : ""}" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
-        <div class="yt-media-thumb">
-          <span class="yt-media-sub-code">${subCode}</span>
-          <span class="yt-media-q-pill">${meta.qCount} Qs</span>
+      <div class="yt-stage-card-body">
+        <div class="set-tile-header">
+          <div class="set-tile-title-group">
+            ${isRoll}
+            <div class="set-tile-title">${meta.title}</div>
+          </div>
+          <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
+            <button type="button" class="btn-star-set ${isStarred ? "starred" : ""}" data-test-id="${testId}" onclick="toggleStarSet(event, ${testId})" title="${isStarred ? "Unstar set" : "Star set"}">${starIconSvg}</button>
+            <button type="button" class="btn-three-dots" onclick="${threeDotsOnclick}" title="Options">${threeDotsSvg}</button>
+          </div>
         </div>
-        <div class="yt-stage-card-body">
-          <div class="yt-stage-card-body">
-          <div class="set-tile-header">
-            <div class="set-tile-title-group">
-              ${isRoll}
-              <div class="set-tile-title">${meta.title}</div>
-            </div>
-            <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
-              <button type="button" class="btn-star-set ${isStarred ? "starred" : ""}" data-test-id="${testId}" onclick="toggleStarSet(event, ${testId})" title="${isStarred ? "Unstar set" : "Star set"}">${starIconSvg}</button>
-              <button type="button" class="btn-three-dots" onclick="openThreeDotsMenu(event, ${testId}, '${item.playlist_id}', '${pNameSafe}')" title="Options">${threeDotsSvg}</button>
-            </div>
-          </div>
-          <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
-          <div class="yt-quiet-footer">
-            <div class="set-score-info" style="margin:0; display:inline-flex; align-items:center; gap:5px;">${pinBadge}${scoreLine}</div>
-            ${footerRight}
-          </div>
-          </div>
+        <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
+        <div class="yt-quiet-footer">
+          <div class="set-score-info" style="margin:0; display:inline-flex; align-items:center; gap:5px;">${pinBadge}${scoreLine}</div>
+          ${footerRight}
         </div>
       </div>
     </div>
   `;
+
+  if (playlistContext) {
+    return `
+      <div class="swipe-item-wrapper" data-test-id="${testId}" data-playlist-id="${playlistContext.id}">
+        <div class="swipe-action-backdrop" onclick="executeSwipeRemove('${playlistContext.id}', ${testId}, '${pNameSafe}', this)">
+          <span class="swipe-action-label">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
+            <span>Remove</span>
+          </span>
+        </div>
+        ${cardHtml}
+      </div>
+    `;
+  }
+
+  return cardHtml;
+}
+
+function renderStageSetCardHtml(item, pName, isStagingQueue = false) {
+  return buildCatalogSetCardHtml(item.test_id, {
+    fallbackSubject: "GEN",
+    isRollover: Boolean(item.is_rollover),
+    playlistContext: { id: item.playlist_id, name: pName },
+    isStagingQueue
+  });
 }
 
 window.cancelLibrarySelectionMode = async function() { 
@@ -4267,11 +4422,8 @@ window.openThreeDotsMenu = function(event, testId, playlistId = null, playlistNa
   const pinnedNow = isSetPinned(testId);
   if (labelPinSet) labelPinSet.innerText = pinnedNow ? "Unpin Set" : "Pin to Top";
   if (iconPinSet) {
-    iconPinSet.innerHTML = pinnedNow
-      ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"></line><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"></path><path d="M15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v1"></path></svg>`
-      : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`;
+    iconPinSet.innerHTML = getPinOutlineSvg(15, pinnedNow);
   }
-
   const btnRemove = document.getElementById("btnPopupRemoveFromPlaylist"), labelRemove = document.getElementById("labelPopupRemoveFromPlaylist");
   if (btnRemove && labelRemove) {
     if (currentThreeDotsPlaylistContext) {
@@ -4281,26 +4433,13 @@ window.openThreeDotsMenu = function(event, testId, playlistId = null, playlistNa
     } else { btnRemove.style.display = "none"; }
   }
 
-  const btnRect = event.currentTarget.getBoundingClientRect();
-  menu.style.display = "block"; menu.style.zIndex = "3200"; 
-  if (overlay) { overlay.style.display = "block"; overlay.style.zIndex = "3100"; overlay.style.pointerEvents = "auto"; overlay.classList.add("open"); }
-  const actualWidth = menu.offsetWidth || 190;
-  let leftPos = btnRect.right - actualWidth;
-  if (leftPos + actualWidth > window.innerWidth - 12) leftPos = window.innerWidth - actualWidth - 12;
-  if (leftPos < 12) leftPos = 12;
-
-  const actualHeight = menu.offsetHeight || (currentThreeDotsPlaylistContext ? 112 : 76);
-  let topPos = btnRect.bottom + 5;
-  if (topPos + actualHeight > window.innerHeight - 12) topPos = Math.max(12, btnRect.top - actualHeight - 5);
-  menu.style.top = `${topPos}px`;
-  menu.style.left = `${leftPos}px`;
+  openAnchoredPopupMenu(event.currentTarget, menu, overlay, 190, currentThreeDotsPlaylistContext ? 112 : 76);
 };
 
 window.closeThreeDotsMenu = function() {
-  const menu = document.getElementById("threeDotsMenu"), overlay = document.getElementById("threeDotsMenuOverlay");
-  if (menu) menu.style.display = "none";
-  if (overlay) { overlay.style.display = "none"; overlay.style.pointerEvents = "none"; overlay.classList.remove("open"); }
-  currentThreeDotsPlaylistContext = null; currentThreeDotsWrapper = null;
+  closeAnchoredPopupMenu("threeDotsMenu", "threeDotsMenuOverlay");
+  currentThreeDotsPlaylistContext = null;
+  currentThreeDotsWrapper = null;
 };
 
 window.triggerPinSetFromMenu = function() {
@@ -4351,20 +4490,58 @@ window.openPlaylistBottomSheet = function(testId) {
   bs.style.bottom = "0";
 };
 
-window.closePlaylistBottomSheet = function() {
-  const bs = document.getElementById("playlistBottomSheet"), overlay = document.getElementById("playlistBottomSheetOverlay");
-  if (bs) {
-    bs.style.bottom = "-100%";
+function openBottomSheetDrawer(overlayId, sheetId, closeFn) {
+  let overlay = document.getElementById(overlayId);
+  let sheet = document.getElementById(sheetId);
+
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = overlayId;
+    overlay.className = "drawer-overlay";
+    overlay.onclick = closeFn;
+    document.body.appendChild(overlay);
+  }
+
+  if (!sheet) {
+    sheet = document.createElement("div");
+    sheet.id = sheetId;
+    sheet.className = "playlist-bottom-sheet";
+    document.body.appendChild(sheet);
+  }
+
+  return { overlay, sheet };
+}
+
+function showBottomSheetDrawer(overlay, sheet) {
+  if (!overlay || !sheet) return;
+  overlay.style.display = "block";
+  overlay.style.pointerEvents = "auto";
+  overlay.classList.add("open");
+  sheet.style.visibility = "visible";
+  requestAnimationFrame(() => {
+    sheet.style.bottom = "0";
+  });
+}
+
+function closeBottomSheetDrawer(overlayId, sheetId) {
+  const overlay = document.getElementById(overlayId);
+  const sheet = document.getElementById(sheetId);
+  if (sheet) {
+    sheet.style.bottom = "-100%";
     setTimeout(() => {
-      if (bs.style.bottom === "-100%") bs.style.visibility = "hidden";
+      if (sheet.style.bottom === "-100%") sheet.style.visibility = "hidden";
     }, 300);
   }
-  if (overlay) { 
-    overlay.classList.remove("open"); 
-    overlay.style.pointerEvents = "none"; 
-    setTimeout(() => { if (!overlay.classList.contains("open")) overlay.style.display = "none"; }, 250); 
+  if (overlay) {
+    overlay.classList.remove("open");
+    overlay.style.pointerEvents = "none";
+    setTimeout(() => {
+      if (!overlay.classList.contains("open")) overlay.style.display = "none";
+    }, 250);
   }
-};
+}
+
+window.closePlaylistBottomSheet = () => closeBottomSheetDrawer("playlistBottomSheetOverlay", "playlistBottomSheet");
 
 function syncStarButtonsVisual(testId, isStarred, animatePop = false) {
   document.querySelectorAll(`.btn-star-set[data-test-id="${testId}"]`).forEach(btn => {
@@ -4458,7 +4635,7 @@ window.togglePlaylistMembership = async function(pId, testId, inList, skipFullRe
   appStorage.setJSON("cache_playlist_items_" + roll, userPlaylistItems);
 
   // 2. Star Icon State Sync
-  const starredList = userPlaylists.find(p => p.playlist_name === 'Starred Sets');
+  const starredList = getSystemPlaylist('Starred Sets');
   if (starredList && String(starredList.id) === String(pId)) {
     syncStarButtonsVisual(testId, !inList, true);
   }
@@ -4708,47 +4885,14 @@ window.openSubjectActionMenu = function(event, subName) {
     labelPin.innerText = isPinned ? "Unpin Subject" : "Pin to Top";
   }
   if (iconPin) {
-    iconPin.innerHTML = isPinned
-      ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"></line><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"></path><path d="M15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v1"></path></svg>`
-      : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`;
+    iconPin.innerHTML = getPinOutlineSvg(15, isPinned);
   }
 
-  const btnRect = event.currentTarget.getBoundingClientRect();
-  menu.style.display = "block";
-  menu.style.zIndex = "3200";
-  if (overlay) {
-    overlay.style.display = "block";
-    overlay.style.zIndex = "3100";
-    overlay.style.pointerEvents = "auto";
-    overlay.classList.add("open");
-  }
-
-  // मेन्यू को स्क्रीन और कार्ड की सीमा के भीतर लॉक करना
-  const actualWidth = menu.offsetWidth || 140;
-  let leftPos = btnRect.right - actualWidth;
-  if (leftPos + actualWidth > window.innerWidth - 12) {
-    leftPos = window.innerWidth - actualWidth - 12;
-  }
-  if (leftPos < 12) leftPos = 12;
-
-  let topPos = btnRect.bottom + 4;
-  const menuHeight = menu.offsetHeight || 32;
-  if (topPos + menuHeight > window.innerHeight - 10) {
-    topPos = Math.max(10, btnRect.top - menuHeight - 4);
-  }
-  menu.style.top = `${topPos}px`;
-  menu.style.left = `${leftPos}px`;
+  openAnchoredPopupMenu(event.currentTarget, menu, overlay, 140, 32, 4, 12);
 };
 
 window.closeSubjectActionMenu = function() {
-  const menu = document.getElementById("subjectActionMenu");
-  const overlay = document.getElementById("subjectActionMenuOverlay");
-  if (menu) menu.style.display = "none";
-  if (overlay) {
-    overlay.style.display = "none";
-    overlay.style.pointerEvents = "none";
-    overlay.classList.remove("open");
-  }
+  closeAnchoredPopupMenu("subjectActionMenu", "subjectActionMenuOverlay");
   activeSubjectMenuTarget = null;
 };
 
@@ -5173,7 +5317,13 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
   if (controlBar) {
     const listIconSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`;
     const gridIconSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>`;
-    const searchIconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
+    const searchIconSvg = getSearchIconSvg(null);
+    const hubChipsHtml = [
+      { key: "all", label: `All (${subjects.length})` },
+      { key: "progress", label: `In Progress (${inProgCnt})` },
+      { key: "untested", label: `Untested (${untestedCnt})` },
+      { key: "mastered", label: `Mastered (${masteredCnt})` }
+    ].map(c => `<button type="button" class="yt-chip ${hubSubjectFilter === c.key ? "active" : ""}" onclick="setHubSubjectFilter('${c.key}')">${c.label}</button>`).join("");
 
     if (!preserveSearchFocus || !document.getElementById("hubSubjectSearchInput")) {
       controlBar.innerHTML = `
@@ -5189,25 +5339,13 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
             <button type="button" id="btnHubViewGrid" class="btn-hub-view ${viewMode === "grid" ? "active" : ""}" onclick="setSubjectHubViewMode('grid')" title="Detailed Grid View">${gridIconSvg}</button>
           </div>
         </div>
-        <div class="hub-filter-chips" id="hubFilterChipsRow">
-          <button type="button" class="yt-chip ${hubSubjectFilter === "all" ? "active" : ""}" onclick="setHubSubjectFilter('all')">All (${subjects.length})</button>
-          <button type="button" class="yt-chip ${hubSubjectFilter === "progress" ? "active" : ""}" onclick="setHubSubjectFilter('progress')">In Progress (${inProgCnt})</button>
-          <button type="button" class="yt-chip ${hubSubjectFilter === "untested" ? "active" : ""}" onclick="setHubSubjectFilter('untested')">Untested (${untestedCnt})</button>
-          <button type="button" class="yt-chip ${hubSubjectFilter === "mastered" ? "active" : ""}" onclick="setHubSubjectFilter('mastered')">Mastered (${masteredCnt})</button>
-        </div>
+        <div class="hub-filter-chips" id="hubFilterChipsRow">${hubChipsHtml}</div>
       `;
     } else {
       document.getElementById("btnHubViewCompact")?.classList.toggle("active", viewMode === "compact");
       document.getElementById("btnHubViewGrid")?.classList.toggle("active", viewMode === "grid");
       const chipsRow = document.getElementById("hubFilterChipsRow");
-      if (chipsRow) {
-        chipsRow.innerHTML = `
-          <button type="button" class="yt-chip ${hubSubjectFilter === "all" ? "active" : ""}" onclick="setHubSubjectFilter('all')">All (${subjects.length})</button>
-          <button type="button" class="yt-chip ${hubSubjectFilter === "progress" ? "active" : ""}" onclick="setHubSubjectFilter('progress')">In Progress (${inProgCnt})</button>
-          <button type="button" class="yt-chip ${hubSubjectFilter === "untested" ? "active" : ""}" onclick="setHubSubjectFilter('untested')">Untested (${untestedCnt})</button>
-          <button type="button" class="yt-chip ${hubSubjectFilter === "mastered" ? "active" : ""}" onclick="setHubSubjectFilter('mastered')">Mastered (${masteredCnt})</button>
-        `;
-      }
+      if (chipsRow) chipsRow.innerHTML = hubChipsHtml;
     }
   }
 
@@ -5229,12 +5367,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
 
   visibleSubjects.forEach(({ subName, stats, isPinned, statusKey, sClass, sText }) => {
     const pinIndicatorHtml = isPinned
-      ? `<span class="subject-pin-indicator" title="Pinned to top">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="#ef4444" stroke="#b91c1c" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 17v5"/>
-            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/>
-          </svg>
-        </span>`
+      ? `<span class="subject-pin-indicator" title="Pinned to top">${getPinnedRedSvg(13, 1.2)}</span>`
       : '';
 
     const el = document.createElement("div");
@@ -5391,60 +5524,9 @@ window.setLibStageFilter = function(filterKey) {
   renderTopicSets();
 };
 
-window.toggleLibTopicSearch = function(openState) {
-  isLibTopicSearchOpen = typeof openState === "boolean" ? openState : !isLibTopicSearchOpen;
-  if (!isLibTopicSearchOpen) libTopicSearchQuery = "";
-  const wrap = document.getElementById("ytLibTopicSearchWrap");
-  const triggerBtn = document.getElementById("btnYtLibTopicSearchOpen");
-  const inp = document.getElementById("ytLibTopicSearchInput");
-  if (wrap) wrap.classList.toggle("open", isLibTopicSearchOpen);
-  if (triggerBtn) triggerBtn.style.display = isLibTopicSearchOpen ? "none" : "inline-flex";
-  if (isLibTopicSearchOpen && inp) {
-    inp.value = libTopicSearchQuery;
-    setTimeout(() => inp.focus(), 40);
-  } else {
-    filterLibTopicStageSets("");
-  }
-};
-
-window.clearDeskLibTopicSearch = function() {
-  const deskInp = document.getElementById("ytLibDeskSearchInput");
-  if (deskInp) {
-    deskInp.value = "";
-    deskInp.focus();
-  }
-  filterLibTopicStageSets("");
-};
-
-window.filterLibTopicStageSets = function(rawQuery) {
-  libTopicSearchQuery = String(rawQuery || "");
-  const q = libTopicSearchQuery.trim().toLowerCase();
-  const deskClear = document.getElementById("btnLibDeskSearchClear");
-  if (deskClear) deskClear.style.display = q ? "inline-flex" : "none";
-  const grid = document.querySelector("#ytLibStage .yt-stage-grid");
-  if (!grid) return;
-
-  let visible = 0;
-  grid.querySelectorAll(".set-tile").forEach(tile => {
-    const title = (tile.querySelector(".set-tile-title")?.innerText || "").toLowerCase();
-    const matched = !q || title.includes(q);
-    tile.style.display = matched ? "" : "none";
-    if (matched) visible++;
-  });
-
-  let emptyEl = document.getElementById("ytLibTopicSearchEmpty");
-  if (q && visible === 0) {
-    if (!emptyEl) {
-      emptyEl = document.createElement("div");
-      emptyEl.id = "ytLibTopicSearchEmpty";
-      emptyEl.style.cssText = "text-align:center; padding:26px 14px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;";
-      grid.appendChild(emptyEl);
-    }
-    emptyEl.innerText = `No sets found matching "${libTopicSearchQuery.trim()}"`;
-  } else if (emptyEl) {
-    emptyEl.remove();
-  }
-};
+window.toggleLibTopicSearch = (openState) => toggleStageSearchByScope("library", openState);
+window.clearDeskLibTopicSearch = () => clearDeskStageSearchByScope("library");
+window.filterLibTopicStageSets = (rawQuery) => filterStageSetsByScope("library", rawQuery);
 
 window.startNextInLibTopic = function(topicKey) {
   if (topicKey === "__vault__") {
@@ -5468,69 +5550,10 @@ window.startNextInLibTopic = function(topicKey) {
 };
 
 function renderLibrarySetRowHtml(setItem) {
-  const testId = setItem.test_id;
-  const meta = getSetScoreMeta(testId);
-  if (!meta.setCat) return "";
-
-  const subj = (meta.setCat.subject || activeSubject || "GEN").trim();
-  const subCode = subj.substring(0, 4).toUpperCase();
-
-  let scoreLine = `<span style="color:var(--text-muted);">${meta.duration}m • Untested</span>`;
-  if (meta.isAtt && meta.attempts.length > 0) {
-    const fmtBest = Number.isInteger(meta.bestScore) ? meta.bestScore : meta.bestScore.toFixed(1);
-    scoreLine = `<span style="color:${meta.bestPct >= 100 ? 'var(--success-dark)' : 'var(--warning-dark)'}; font-weight:700;">★ ${fmtBest}/${meta.maxMarks} (${Math.round(meta.bestPct)}%)</span>`;
-  }
-
-  if (librarySelectionMode) {
-    const inTarget = targetPlaylistForSelection && userPlaylistItems.some(pi => String(pi.playlist_id) === String(targetPlaylistForSelection.id) && String(pi.test_id) === String(testId));
-    return `
-    <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button'))openMissionBriefingModal(${testId})">
-      <div class="yt-media-thumb">
-        <span class="yt-media-sub-code">${subCode}</span>
-        <span class="yt-media-q-pill">${meta.qCount} Qs</span>
-      </div>
-      <div class="yt-stage-card-body">
-        <div class="set-tile-header">
-          <div class="set-tile-title-group">${pinBadge}<div class="set-tile-title">${meta.title}</div></div>
-          </div>
-          <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
-          <button type="button" class="btn-bookmark-stage ${inTarget ? "saved" : ""}" id="btnStage_${testId}" onclick="toggleDirectStaging(${testId})">
-            ${inTarget ? bookmarkFilledSvg : bookmarkOutlineSvg}
-            <span class="stage-label">${inTarget ? "Saved to playlist" : "Save to playlist"}</span>
-          </button>
-        </div>
-      </div>
-    `;
-  }
-
-  const starredPl = userPlaylists.find(p => p.playlist_name === "Starred Sets");
-  const isStarred = starredPl && userPlaylistItems.some(pi => pi.playlist_id === starredPl.id && String(pi.test_id) === String(testId));
-  const isPinned = isSetPinned(testId);
-  const pinBadge = isPinned
-    ? `<span class="set-pin-icon" title="Pinned to Top" style="display:inline-flex; align-items:center; color:#ef4444; flex-shrink:0;"><svg width="12" height="12" viewBox="0 0 24 24" fill="#ef4444" stroke="#b91c1c" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></svg></span>`
-    : "";
-  return `
-    <div class="set-tile yt-stage-card" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button'))openMissionBriefingModal(${testId})">
-      <div class="yt-media-thumb">
-        <span class="yt-media-sub-code">${subCode}</span>
-        <span class="yt-media-q-pill">${meta.qCount} Qs</span>
-      </div>
-      <div class="yt-stage-card-body">
-        <div class="set-tile-header">
-          <div class="set-tile-title-group"><div class="set-tile-title">${meta.title}</div></div>
-          <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
-            <button type="button" class="btn-star-set ${isStarred ? "starred" : ""}" data-test-id="${testId}" onclick="toggleStarSet(event, ${testId})" title="${isStarred ? "Unstar set" : "Star set"}">${starIconSvg}</button>
-            <button type="button" class="btn-three-dots" onclick="openThreeDotsMenu(event, ${testId}, null, null)" title="Options">${threeDotsSvg}</button>
-          </div>
-        </div>
-        <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
-        <div class="yt-quiet-footer">
-          <div class="set-score-info" style="margin:0; display:inline-flex; align-items:center; gap:5px;">${pinBadge}${scoreLine}</div>
-          <span class="yt-quiet-cta">${meta.isAtt ? "Retake →" : "Start →"}</span>
-        </div>
-      </div>
-    </div>
-  `;
+  return buildCatalogSetCardHtml(setItem.test_id, {
+    fallbackSubject: activeSubject || "GEN",
+    isSelectionMode: librarySelectionMode
+  });
 }
 
 window.drillDownToSubject = function(subName, pushHistory = true) {
@@ -5751,10 +5774,9 @@ function renderTopicSets() {
     `;
   }
 
-  const pinGlyphSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`;
-  const safeSubEsc = activeSubject.replace(/'/g, "\\'");
-
-  const topicRowsHtml = topicEntries.map(t => {
+    const pinGlyphSvg = getPinOutlineSvg(14, false);
+    const safeSubEsc = activeSubject.replace(/'/g, "\\'");
+    const topicRowsHtml = topicEntries.map(t => {
     const isDone = t.sets.length > 0 && t.pct >= 100;
     const isActive = activeLibTopicKey === t.topicName;
     const isTopicPinned = isSubtopicPinned(activeSubject, t.topicName);
@@ -5782,24 +5804,20 @@ function renderTopicSets() {
     `;
   }).join("");
 
-  const searchSvg = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
-  const stageTopBarHtml = `
-    <div class="yt-stage-topbar">
-      <div class="yt-stage-topbar-left">
-        <button type="button" class="btn-yt-stage-back" onclick="closeMobileLibTopicStage()" title="Back to Sub-Topics">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-        </button>
-      </div>
-      <div class="yt-stage-search-wrap ${isLibTopicSearchOpen ? "open" : ""}" id="ytLibTopicSearchWrap">
-        ${searchSvg}
-        <input type="text" id="ytLibTopicSearchInput" class="yt-stage-search-input" placeholder="Search sets in this sub-topic..." value="${libTopicSearchQuery.replace(/"/g, "&quot;")}" oninput="filterLibTopicStageSets(this.value)" />
-        <button type="button" class="btn-yt-search-clear" onclick="toggleLibTopicSearch(false)" title="Close Search">✕</button>
-      </div>
-      <div class="yt-stage-topbar-right">
-        <button type="button" id="btnYtLibTopicSearchOpen" class="btn-yt-stage-icon" style="display:${isLibTopicSearchOpen ? "none" : "inline-flex"};" onclick="toggleLibTopicSearch(true)" title="Search Sets">${searchSvg}</button>
-      </div>
-    </div>
-  `;
+  const searchSvg = getSearchIconSvg(17);
+  const stageTopBarHtml = buildStageTopBarHtml({
+    isOpen: isLibTopicSearchOpen,
+    wrapId: "ytLibTopicSearchWrap",
+    inputId: "ytLibTopicSearchInput",
+    openBtnId: "btnYtLibTopicSearchOpen",
+    placeholder: "Search sets in this sub-topic...",
+    query: libTopicSearchQuery,
+    backOnclick: "closeMobileLibTopicStage()",
+    backTitle: "Back to Sub-Topics",
+    oninputFn: "filterLibTopicStageSets",
+    closeOnclick: "toggleLibTopicSearch(false)",
+    openOnclick: "toggleLibTopicSearch(true)"
+  });
 
   let stageContentHtml = "";
   if (activeLibTopicKey === "__vault__" && hasVault) {
@@ -6005,20 +6023,19 @@ function renderTopicSets() {
           </div>
           ${!librarySelectionMode ? `<div class="yt-stage-actions"><button type="button" class="btn-yt-play-all" onclick="startNextInLibTopic('${safeName}')">▶ Start Next</button><button type="button" class="btn-hero-pin-topic ${isTopicPinnedNow ? "pinned" : ""}" onclick="togglePinSubtopic('${safeSubEsc}', '${safeName}')" title="${isTopicPinnedNow ? "Unpin Subtopic" : "Pin Subtopic"}">${pinGlyphSvg}<span>${isTopicPinnedNow ? "Pinned" : "Pin"}</span></button></div>` : ""}
         </div>
-        <div class="yt-stage-filter-bar">
-          <div class="yt-stage-filter-chips">
-            <button type="button" class="yt-chip btn-yt-sort-pill ${libStageSort !== "default" ? "has-active-sort" : ""}" onclick="openStageSortSheet('library')" title="Sort Sets">${sortArrowsSvg}<span>${getSortPillLabel(libStageSort)}</span></button>
-            <button type="button" class="yt-chip ${libStageFilter === "all" ? "active" : ""}" onclick="setLibStageFilter('all')">All (${activeTopic.sets.length})</button>
-            <button type="button" class="yt-chip ${libStageFilter === "unattempted" ? "active" : ""}" onclick="setLibStageFilter('unattempted')">Unattempted (${activeTopic.unattCnt})</button>
-            <button type="button" class="yt-chip ${libStageFilter === "revise" ? "active" : ""}" onclick="setLibStageFilter('revise')">Revise (${activeTopic.revCnt})</button>
-            <button type="button" class="yt-chip ${libStageFilter === "mastered" ? "active" : ""}" onclick="setLibStageFilter('mastered')">Mastered (${activeTopic.masteredCnt})</button>
-          </div>
-          <div class="yt-filter-search-pill">
-            ${searchSvg}
-            <input type="text" id="ytLibDeskSearchInput" class="yt-filter-search-input" placeholder="Search sets..." value="${libTopicSearchQuery.replace(/"/g, "&quot;")}" oninput="filterLibTopicStageSets(this.value)" />
-            <button type="button" class="btn-yt-filter-clear" id="btnLibDeskSearchClear" style="display:${libTopicSearchQuery ? "inline-flex" : "none"};" onclick="clearDeskLibTopicSearch()" title="Clear Search">✕</button>
-          </div>
-        </div>
+        ${buildStageFilterBarHtml({
+          scope: "library",
+          sortKey: libStageSort,
+          filterKey: libStageFilter,
+          filterFnName: "setLibStageFilter",
+          counts: { all: activeTopic.sets.length, unattempted: activeTopic.unattCnt, revise: activeTopic.revCnt, mastered: activeTopic.masteredCnt },
+          searchQuery: libTopicSearchQuery,
+          deskInputId: "ytLibDeskSearchInput",
+          filterSearchFnName: "filterLibTopicStageSets",
+          deskClearId: "btnLibDeskSearchClear",
+          clearSearchFnName: "clearDeskLibTopicSearch",
+          searchSvg
+        })}
         <div class="yt-stage-grid sets-card-grid">
           ${setsHtml}
         </div>
@@ -6753,7 +6770,7 @@ function renderScorecard() {
       shouldIncrementStreak = true;
     }
 
-    const tList = userPlaylists.find(p => p.playlist_name === 'Today');
+    const tList = getSystemPlaylist('Today');
     if (tList) {
       userPlaylistItems = userPlaylistItems.filter(pi => !(String(pi.playlist_id) === String(tList.id) && String(pi.test_id) === String(activeTest.id)));
     }
@@ -6863,7 +6880,7 @@ function renderScorecard() {
         
         if (upsertedPerf) dailyPerf = upsertedPerf;
 
-        const tList = userPlaylists.find(p => p.playlist_name === 'Today');
+        const tList = getSystemPlaylist('Today');
         if (tList && activeTest.id > 0) {
           await supabaseClient.from("playlist_items").delete().match({ 
             playlist_id: tList.id, 
@@ -8596,15 +8613,6 @@ window.toggleQuestionStar = async function(mode, idx, showBurst = false) {
     showSelectionToast("⚠️ Sync failed: " + (err.message || "Check Supabase RLS"));
   }
 };
-// 🔒 100% Backward-Compatible Wrappers (Taaki HTML ya Card Builder ka koi bhi onclick na toote)
-window.toggleReadStar = function(idx) {
-  window.toggleQuestionStar('read', idx);
-};
-
-window.toggleQuizStar = function(idx) {
-  window.toggleQuestionStar('quiz', idx);
-};
-
 
 window.finishQuizSession = function(btnElement) {
   if (localQuizState.isFinished) return;
@@ -9438,23 +9446,7 @@ window.openQuestionFlagSheet = function(mode, idx) {
     isExisting: Boolean(existing)
   };
 
-  let overlay = document.getElementById("questionFlagBottomSheetOverlay");
-  let sheet = document.getElementById("questionFlagBottomSheet");
-
-  if (!overlay) {
-    overlay = document.createElement("div");
-    overlay.id = "questionFlagBottomSheetOverlay";
-    overlay.className = "drawer-overlay";
-    overlay.onclick = closeQuestionFlagSheet;
-    document.body.appendChild(overlay);
-  }
-
-  if (!sheet) {
-    sheet = document.createElement("div");
-    sheet.id = "questionFlagBottomSheet";
-    sheet.className = "playlist-bottom-sheet";
-    document.body.appendChild(sheet);
-  }
+  const { overlay, sheet } = openBottomSheetDrawer("questionFlagBottomSheetOverlay", "questionFlagBottomSheet", closeQuestionFlagSheet);
 
   sheet.innerHTML = `
     <div class="bottom-sheet-drag-handle" onclick="closeQuestionFlagSheet()"></div>
@@ -9484,13 +9476,7 @@ window.openQuestionFlagSheet = function(mode, idx) {
     </div>
   `;
 
-  overlay.style.display = "block";
-  overlay.style.pointerEvents = "auto";
-  overlay.classList.add("open");
-  sheet.style.visibility = "visible";
-  requestAnimationFrame(() => {
-    sheet.style.bottom = "0";
-  });
+  showBottomSheetDrawer(overlay, sheet);
 };
 
 window.selectFlagReasonChip = function(btnEl, reasonText) {
@@ -9501,21 +9487,7 @@ window.selectFlagReasonChip = function(btnEl, reasonText) {
 };
 
 window.closeQuestionFlagSheet = function() {
-  const overlay = document.getElementById("questionFlagBottomSheetOverlay");
-  const sheet = document.getElementById("questionFlagBottomSheet");
-  if (sheet) {
-    sheet.style.bottom = "-100%";
-    setTimeout(() => {
-      if (sheet.style.bottom === "-100%") sheet.style.visibility = "hidden";
-    }, 300);
-  }
-  if (overlay) {
-    overlay.classList.remove("open");
-    overlay.style.pointerEvents = "none";
-    setTimeout(() => {
-      if (!overlay.classList.contains("open")) overlay.style.display = "none";
-    }, 250);
-  }
+  closeBottomSheetDrawer("questionFlagBottomSheetOverlay", "questionFlagBottomSheet");
   activeFlagTarget = null;
 };
 
@@ -9678,13 +9650,7 @@ window.openAuditQueueModal = function() {
   renderAuditQueueModalBody();
 };
 
-window.closeAuditQueueModal = function() {
-  const modal = document.getElementById("auditQueueModal");
-  if (modal) {
-    modal.style.setProperty("display", "none", "important");
-    modal.style.pointerEvents = "none";
-  }
-};
+window.closeAuditQueueModal = () => toggleModalDOM("auditQueueModal", false);
 
 function renderAuditQueueModalBody() {
   const modal = document.getElementById("auditQueueModal");

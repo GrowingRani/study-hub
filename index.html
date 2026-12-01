@@ -241,101 +241,8 @@
         </div>
       </div>
       
-      <!-- ⚖️ BALANCED 50/50 TWO-COLUMN DECK -->
-      <div class="mission-deck-container balanced-split">
-        
-        <!-- COLUMN 1: Today's Active Payload -->
-        <div class="mission-column-primary">
-          <div class="mission-playlist-card collapsed today-payload-card playlist-accordion-card" id="todayPayloadCard">
-            <div class="playlist-header" onclick="this.parentElement.classList.toggle('expanded'); this.parentElement.classList.toggle('collapsed');">
-              <div class="playlist-header-left">
-                <span class="playlist-accent-indicator"></span>
-                <h3 class="playlist-title">🔥 Today's Payload</h3>
-              </div>
-              <div class="playlist-header-right">
-                <span class="playlist-status-tag">ACTIVE FOCUS</span>
-                <span class="playlist-count-pill" id="todayCountPill">0 Sets ▼</span>
-                <button type="button" class="btn-playlist-dots" onclick="event.stopPropagation(); openPlaylistActionMenu(event, 'system_Today', 'Today', true)" title="Playlist Options">⋮</button>
-              </div>
-            </div>
-
-            <div class="playlist-body">
-              <!-- 🚀 UNIFIED GRID: Single Container (Fixes WebKit Mobile Overlap) -->
-              <div id="todayPlaylistContainer" class="playlist-sets-stream sets-card-grid today-payload-grid"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- COLUMN 2: Staging Queues & Custom Playlists -->
-
-        <div class="mission-column-secondary">
-          <div class="staging-queues-header">
-            <h4>Staging & Playlists</h4>
-            <span class="staging-sub">Upcoming & Custom Sets</span>
-          </div>
-
-          <!-- Tomorrow's Queue -->
-          <div class="mission-playlist-card collapsed playlist-accordion-card" id="tomorrowPlaylistCard">
-            <div class="playlist-header" onclick="this.parentElement.classList.toggle('expanded'); this.parentElement.classList.toggle('collapsed');">
-              <div class="playlist-header-left">
-                <h3 class="playlist-title">⏳ Tomorrow's Queue</h3>
-              </div>
-              <div class="playlist-header-right">
-                <span class="playlist-count-pill" id="tomorrowCountPill">0 Sets ▼</span>
-                <button type="button" class="btn-playlist-dots" onclick="event.stopPropagation(); openPlaylistActionMenu(event, 'system_Tomorrow', 'Tomorrow', true)" title="Playlist Options">⋮</button>
-              </div>
-            </div>
-            <div class="playlist-body">
-              <div id="tomorrowPlaylistContainer" class="playlist-sets-stream sets-card-grid"></div>
-            </div>
-          </div>
-
-          <!-- This Week Backlog -->
-          <div class="mission-playlist-card collapsed playlist-accordion-card" id="weekPlaylistCard">
-            <div class="playlist-header" onclick="this.parentElement.classList.toggle('expanded'); this.parentElement.classList.toggle('collapsed');">
-              <div class="playlist-header-left">
-                <h3 class="playlist-title">📅 This Week Backlog</h3>
-              </div>
-              <div class="playlist-header-right">
-                <span class="playlist-count-pill" id="weekCountPill">0 Sets ▼</span>
-                <button type="button" class="btn-playlist-dots" onclick="event.stopPropagation(); openPlaylistActionMenu(event, 'system_This Week', 'This Week', true)" title="Playlist Options">⋮</button>
-              </div>
-            </div>
-            <div class="playlist-body">
-              <div id="weekPlaylistContainer" class="playlist-sets-stream sets-card-grid"></div>
-            </div>
-          </div>
-
-          <!-- ⭐ Starred / Important Sets (Permanent VIP Bucket) -->
-          <div class="mission-playlist-card collapsed playlist-accordion-card" id="starredPlaylistCard">
-            <div class="playlist-header" onclick="this.parentElement.classList.toggle('expanded'); this.parentElement.classList.toggle('collapsed');">
-              <div class="playlist-header-left">
-                <h3 class="playlist-title">⭐ Starred Sets</h3>
-              </div>
-              <div class="playlist-header-right">
-                <span class="playlist-count-pill" id="starredCountPill">0 Sets ▼</span>
-                <button type="button" class="btn-playlist-dots" onclick="event.stopPropagation(); openPlaylistActionMenu(event, 'system_Starred', 'Starred Sets', true)" title="Playlist Options">⋮</button>
-              </div>
-            </div>
-            <div class="playlist-body">
-              <div id="starredPlaylistContainer" class="playlist-sets-stream sets-card-grid"></div>
-            </div>
-          </div>
-
-          <!-- Custom Playlists Container (Maintains 14px Pure Flex Rhythm) -->
-          <div id="customPlaylistsContainer" class="custom-playlists-stream"></div>
-
-          <!-- Create Custom Playlist Trigger -->
-          <button type="button" class="btn-create-playlist-trigger" onclick="openCreatePlaylistModal()">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-            <span>Create New Playlist</span>
-          </button>
-        </div>
-
-      </div>
+      <!-- 🎬 YOUTUBE-STYLE MASTER-DETAIL PLAYLIST DECK (DYNAMICALLY MOUNTED) -->
+      <div class="mission-deck-container balanced-split"></div>
     </main>
   </section>
 
@@ -444,16 +351,6 @@
 
       <!-- 🚀 FAST SUBJECT SWITCHER STRIP (SELECTION & EXPLORER MODE) -->
       <nav id="stagingDomainScroller" class="staging-domain-scroller" style="display: none;" aria-label="Subject Domains"></nav>
-
-      <div class="catalog-filter-bar micro-segmented-bar" id="catalogFilterChips">
-        <button type="button" class="filter-chip-btn segment-tab-btn active" data-filter="all">All Sets</button>
-        <button type="button" class="filter-chip-btn segment-tab-btn" data-filter="unattempted">⚡ Unattempted</button>
-        <button type="button" class="filter-chip-btn segment-tab-btn" data-filter="revise">🔄 Revise (&lt;70%)</button>
-        <button type="button" class="filter-chip-btn segment-tab-btn" data-filter="mastered">🏆 Mastered</button>
-      </div>
-
-      <!-- 🎯 SLIM EXPANDABLE MISTAKE VAULT CONTAINER -->
-      <div id="subjectMistakeTileContainer"></div>
 
       <div class="topics-grid" id="topicsContainer"></div>
     </main>

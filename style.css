@@ -439,7 +439,6 @@ body.dark-theme .btn-hero-pin-topic.pinned { color: #f87171; }
 
 .set-pin-badge { display: inline-flex; align-items: center; gap: 3px; background: rgba(239, 68, 68, 0.1); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.28); padding: 1.5px 6px; border-radius: 4px; font-family: var(--font-mono); font-size: 9px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; margin-bottom: 4px; width: fit-content; white-space: nowrap; }
 body.dark-theme .set-pin-badge { color: #f87171; }
-.set-tile.is-pinned-set { border-color: rgba(239, 68, 68, 0.35); }
 /* ==========================================================================
    6. REPOSITORY / LIBRARY CATALOG & THEMED TOPIC ACCORDIONS
    ========================================================================== */
@@ -676,27 +675,6 @@ body.dark-theme .theme-mistake-briefing #briefingStatusBadge { background: rgba(
 .set-tile { position: relative; z-index: 2; background: var(--bg-panel); border: 1px solid var(--border-color); padding: 14px 15px; display: flex; flex-direction: column; justify-content: space-between; border-left: 4px solid var(--tcs-blue-accent); border-radius: 8px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; outline: none; transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease; min-width: 0; color: var(--text-main); }
 .swipe-item-wrapper .set-tile { flex: 1; width: 100%; box-sizing: border-box; margin-bottom: 0 !important; touch-action: pan-y !important; will-change: transform; user-select: none; -webkit-user-select: none; }
 .set-tile:hover, .set-tile:active, .set-tile:focus { border-color: var(--tcs-blue-border-subtle) !important; border-left-color: var(--tcs-blue-accent) !important; box-shadow: var(--shadow-md); }
-
-/* Dynamic Bonus Booster Tile */
-.set-tile.dynamic-revision-tile { border-left-width: 5px !important; position: relative; overflow: hidden; }
-.set-tile.dynamic-revision-tile.state-active { background: var(--booster-active-bg) !important; border: 1.5px solid var(--booster-active-border) !important; box-shadow: var(--booster-active-shadow) !important; border-left-color: var(--warning) !important; }
-.set-tile.dynamic-revision-tile.state-active:hover, .set-tile.dynamic-revision-tile.state-active:active, .set-tile.dynamic-revision-tile.state-active:focus { border-color: var(--warning) !important; border-left-color: var(--warning) !important; box-shadow: 0 4px 18px rgba(245, 158, 11, 0.22), 0 2px 6px rgba(0, 0, 0, 0.08) !important; outline: none !important; }
-.dynamic-revision-tile.state-active .set-tile-title { color: var(--warning-dark); font-weight: 800; }
-.dynamic-revision-tile.state-active .btn-launch-set { background: linear-gradient(135deg, var(--warning-dark), var(--warning)) !important; color: #ffffff !important; font-weight: 800; box-shadow: var(--shadow-md); }
-.set-tile.dynamic-revision-tile.state-clean { background: var(--booster-clean-bg) !important; border: 1.5px solid var(--booster-clean-border) !important; border-left-color: var(--success) !important; box-shadow: var(--shadow-sm) !important; }
-.set-tile.dynamic-revision-tile.state-clean:hover, .set-tile.dynamic-revision-tile.state-clean:active, .set-tile.dynamic-revision-tile.state-clean:focus { border-color: var(--success) !important; border-left-color: var(--success) !important; box-shadow: var(--shadow-md); outline: none !important; }
-.dynamic-revision-tile.state-clean .set-tile-title { color: var(--success-dark); font-weight: 800; }
-.dynamic-revision-tile.state-clean .clean-slate-pill { font-size: 9px; font-weight: 800; color: var(--success-dark); font-family: var(--font-mono); background: var(--success-bg-subtle); padding: 3px 8px; border-radius: 4px; border: 1px solid var(--success-border); white-space: nowrap; text-transform: uppercase; }
-.dynamic-revision-tile.state-clean .btn-launch-set { background: var(--success-bg-subtle) !important; color: var(--success-dark) !important; border: 1px solid var(--success-border) !important; cursor: default; }
-.dynamic-revision-tile.state-clean .btn-launch-set.btn-booster-review { background: linear-gradient(135deg, #15803d, #16a34a) !important; color: #ffffff !important; border: none !important; cursor: pointer !important; box-shadow: 0 2px 8px rgba(22, 163, 74, 0.25) !important; }
-.dynamic-revision-tile.state-clean .btn-launch-set.btn-booster-review:hover,
-.dynamic-revision-tile.state-clean .btn-launch-set.btn-booster-review:active { background: linear-gradient(135deg, #166534, #15803d) !important; color: #ffffff !important; transform: translateY(-1px); }
-.dynamic-revision-tile .set-score-info { white-space: normal !important; line-height: 1.35 !important; }
-
-/* 👑 SUNDAY CRUCIBLE EXAM TILE */
-.set-tile.sunday-crucible-tile { border: 1.5px solid rgba(245, 158, 11, 0.45) !important; border-left: 5px solid var(--warning) !important; background: linear-gradient(135deg, rgba(245, 158, 11, 0.18) 0%, var(--bg-panel) 60%, rgba(245, 158, 11, 0.08) 100%) !important; box-shadow: 0 4px 20px rgba(245, 158, 11, 0.18) !important; }
-.set-tile.sunday-crucible-tile:hover, .set-tile.sunday-crucible-tile:active, .set-tile.sunday-crucible-tile:focus { border-color: rgba(245, 158, 11, 0.6) !important; border-left-color: var(--warning) !important; box-shadow: 0 6px 24px rgba(245, 158, 11, 0.28) !important; outline: none !important; }
-.set-tile.sunday-crucible-tile .btn-launch-set { background: linear-gradient(135deg, #b45309, #f59e0b) !important; color: #ffffff !important; font-weight: 800; box-shadow: 0 4px 14px rgba(217, 119, 6, 0.3); }
 
 /* Common Set Tile Elements */
 .set-tile-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; gap: 8px; min-width: 0; }
