@@ -3175,12 +3175,16 @@ async function renderHomePlaylists() {
       ? Boolean(dailyPerf?.is_century_hit || (sunTargetPre > 0 && sunBestPre >= sunTargetPre))
       : boosterAttemptedToday;
 
+    const boosterRocketSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"></path><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path></svg>`;
+    const boosterShieldSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>`;
+    const sundayCrownSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"></path><path d="M5 21h14"></path></svg>`;
+
     let boosterStripHtml = "";
     if (isTileCompleted) {
       boosterStripHtml = `
         <div class="yt-booster-strip is-clean">
           <div class="yt-booster-strip-left">
-            <span class="yt-booster-strip-icon">${isSun ? "👑" : "✅"}</span>
+            <span class="yt-booster-strip-icon">${isSun ? sundayCrownSvg : boosterShieldSvg}</span>
             <div class="yt-booster-strip-text">
               <div class="yt-booster-strip-title">${stripTitle} • Quota Met</div>
               <div class="yt-booster-strip-sub">${qCount} Qs completed • Practice & flashcards unlocked</div>
@@ -3198,7 +3202,7 @@ async function renderHomePlaylists() {
       boosterStripHtml = `
         <div class="yt-booster-strip">
           <div class="yt-booster-strip-left">
-            <span class="yt-booster-strip-icon">${isSun ? "⚔️" : "⚡"}</span>
+            <span class="yt-booster-strip-icon">${isSun ? sundayCrownSvg : boosterRocketSvg}</span>
             <div class="yt-booster-strip-text">
               <div class="yt-booster-strip-title">${stripTitle}</div>
               <div class="yt-booster-strip-sub">${subText}</div>
@@ -3247,7 +3251,8 @@ async function renderHomePlaylists() {
       const isActive = String(pl.id) === String(activeDashboardPlaylistId);
       const isSys = Boolean(pl.is_system_playlist || ["Today", "Tomorrow", "This Week", "Starred Sets"].includes(pl.playlist_name));
       const isToday = pl.playlist_name === "Today";
-      const boosterBadge = (isToday && !isTileCompleted && qCount > 0) ? ` • <span class="yt-folder-alert">⚡ ${qCount} Due</span>` : "";
+      const dueRocketSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:-1.5px; margin-right:2px;"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"></path><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path></svg>`;
+      const boosterBadge = (isToday && !isTileCompleted && qCount > 0) ? ` • <span class="yt-folder-alert">${dueRocketSvg}${qCount} Due</span>` : "";
 
       return `
         <div class="yt-folder-row ${vis.theme} ${isActive ? "active-yt-playlist" : ""}" onclick="selectDashboardPlaylist('${pl.id}')">

@@ -356,7 +356,9 @@ body.dark-theme .pill-tier-apex { background: rgba(251, 191, 36, 0.14) !importan
 .yt-booster-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-radius: 10px; margin-bottom: 16px; background: var(--booster-active-bg); border: 1px solid var(--booster-active-border); border-left: 4px solid var(--warning); box-shadow: var(--shadow-sm); flex-wrap: wrap; }
 .yt-booster-strip.is-clean { background: var(--booster-clean-bg); border-color: var(--booster-clean-border); border-left-color: var(--success); }
 .yt-booster-strip-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
-.yt-booster-strip-icon { font-size: 20px; line-height: 1; flex-shrink: 0; }
+.yt-booster-strip-icon { width: 36px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: var(--warning-bg-subtle); color: var(--warning-dark); border: 1px solid var(--warning-border); }
+body.sunday-mode .yt-booster-strip:not(.is-clean) .yt-booster-strip-icon { background: var(--tcs-blue-bg-subtle); color: var(--tcs-blue-accent); border-color: var(--tcs-blue-border-subtle); }
+.yt-booster-strip.is-clean .yt-booster-strip-icon { background: var(--success-bg-subtle); color: var(--success-dark); border-color: var(--success-border); }
 .yt-booster-strip-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .yt-booster-strip-title { font-size: 13px; font-weight: 800; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .yt-booster-strip-sub { font-size: 11px; font-weight: 600; color: var(--text-muted); }
