@@ -39,7 +39,7 @@ function getNormalizedCorrectAnswerId(rawAnswer, optionsArray) {
   let matched = optionsArray.find(o => {
     let oid = String(o.id || "").trim();
     let ot = String(o.en || o.text || "").trim();
-    return isOptionMatching(oid, ca) || isOptionMatching(ot, ca) || o.isCorrect === true || o.is_correct === true;
+    return isOptionMatching(oid, ca) || (ot !== "" && ot.toUpperCase() === ca.toUpperCase()) || o.isCorrect === true || o.is_correct === true;
   });
   return matched ? String(matched.id) : (ca || String(rawAnswer));
 }
