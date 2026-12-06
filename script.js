@@ -4998,10 +4998,56 @@ function getSubjectMistakeTelemetry(subName) {
   return { allMistakes, dueMistakes, dueCount, inReviewCount, loopCount, freshCount, clearedCount, durationMins };
 }
 
+function renderMatrixCompilingState(isCompact = true) {
+  const skeletonsHtml = Array.from({ length: 6 }, () => isCompact
+    ? `<div class="matrix-skel-row">
+         <div class="matrix-skel-mono skeleton-shimmer"></div>
+         <div class="matrix-skel-lines">
+           <div class="matrix-skel-bar w-65 skeleton-shimmer"></div>
+           <div class="matrix-skel-bar w-40 h-xs skeleton-shimmer"></div>
+         </div>
+         <div class="matrix-skel-pill skeleton-shimmer"></div>
+       </div>`
+    : `<div class="matrix-skel-tile">
+         <div class="matrix-skel-bar w-75 skeleton-shimmer"></div>
+         <div class="matrix-skel-bar w-100 h-xs skeleton-shimmer"></div>
+         <div class="matrix-skel-footer">
+           <div class="matrix-skel-bar w-45 h-xs skeleton-shimmer"></div>
+           <div class="matrix-skel-bar w-25 h-xs skeleton-shimmer"></div>
+         </div>
+       </div>`
+  ).join("");
+
+  return `
+    <div class="matrix-compile-banner">
+      <div class="matrix-mini-orb">
+        <div class="quantum-ring ring-1"></div>
+        <div class="quantum-ring ring-2"></div>
+        <div class="quantum-core"></div>
+      </div>
+      <div class="matrix-compile-copy">
+        <div class="matrix-compile-title">COMPILING SUBJECT MATRIX</div>
+        <div class="matrix-compile-sub">Syncing domains, sets & mastery telemetry...</div>
+      </div>
+      <div class="matrix-compile-track">
+        <div class="loader-progress-shimmer"></div>
+      </div>
+    </div>
+    ${skeletonsHtml}
+  `;
+}
+
 async function fetchTestCatalog() {
   const hub = document.getElementById("subjectHubContainer"); 
   if (!hub) return;
-  hub.innerHTML = "<p style='padding:20px; color:var(--text-muted);'>Compiling Subject Mastery Matrix...</p>";
+
+  if (catalogData.length > 0) {
+    renderSubjectHubGrid();
+  } else {
+    const isCompact = getSubjectHubViewMode() === "compact";
+    hub.classList.toggle("is-compact-view", isCompact);
+    hub.innerHTML = renderMatrixCompilingState(isCompact);
+  }
   
   let allCat = [];
   let from = 0;

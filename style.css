@@ -1878,9 +1878,33 @@ body.dark-theme .star-doubletap-burst.is-unstarred svg { stroke: #94a3b8; }
 #dailyMilestoneCard.milestone-collapsed .century-meter-header { margin-bottom: 0 !important; }
 #dailyMilestoneCard.milestone-collapsed .century-body { max-height: 0 !important; opacity: 0 !important; margin-top: 0 !important; transform: translateY(-4px) !important; pointer-events: none !important; }
 
-/* 📱 MOBILE STRICT BUTTERY ACCORDION (<768px) */
-@media screen and (max-width: 768px) {
-  #dailyMilestoneCard:not(.milestone-collapsed) #centuryLoadText { max-height: 40px !important; opacity: 1 !important; margin-top: 8px !important; transform: translateY(0) !important; }
-  #dailyMilestoneCard.milestone-collapsed #centuryLoadText { max-height: 0 !important; opacity: 0 !important; margin-top: 0 !important; padding: 0 !important; border: none !important; transform: translateY(-4px) !important; pointer-events: none !important; }
-  #dailyMilestoneCard.milestone-collapsed { padding-top: 10px !important; padding-bottom: 10px !important; margin-bottom: 12px !important; }
-}
+/* ==========================================================================
+   ELEGANT SUBJECT MATRIX COMPILING LOADER & SKELETONS
+   ========================================================================== */
+.matrix-compile-banner { grid-column: 1 / -1; position: relative; display: flex; align-items: center; gap: 12px; padding: 13px 15px; background: var(--bg-panel); border: 1px solid var(--tcs-blue-border-subtle); border-radius: 12px; box-shadow: var(--shadow-sm); overflow: hidden; animation: modalFadeIn 0.2s ease-out; }
+.matrix-mini-orb { position: relative; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.matrix-mini-orb .ring-1 { width: 32px; height: 32px; }
+.matrix-mini-orb .ring-2 { width: 22px; height: 22px; }
+.matrix-mini-orb .quantum-core { width: 7px; height: 7px; }
+.matrix-compile-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.matrix-compile-title { font-family: var(--font-mono); font-size: 11px; font-weight: 800; letter-spacing: 0.6px; color: var(--tcs-blue-header); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.matrix-compile-sub { font-size: 11px; font-weight: 600; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.matrix-compile-track { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: var(--bg-surface-hover); overflow: hidden; }
+
+/* Shimmer Skeleton Placeholders (Zero Layout Shift) */
+.skeleton-shimmer { position: relative; overflow: hidden; background: var(--bg-surface-elevated); }
+.skeleton-shimmer::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.16), transparent); animation: matrixSkeletonWave 1.35s infinite ease-in-out; }
+body.dark-theme .skeleton-shimmer::after { background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.12), transparent); }
+@keyframes matrixSkeletonWave { 100% { transform: translateX(100%); } }
+
+.matrix-skel-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 10px; }
+.matrix-skel-mono { width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; }
+.matrix-skel-lines { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.matrix-skel-pill { width: 52px; height: 20px; border-radius: 5px; flex-shrink: 0; }
+
+.matrix-skel-tile { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; padding: 12px; min-height: 86px; background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 11px; }
+.matrix-skel-footer { display: flex; justify-content: space-between; align-items: center; }
+
+.matrix-skel-bar { height: 9px; border-radius: 4px; }
+.matrix-skel-bar.h-xs { height: 5px; }
+.matrix-skel-bar.w-25 { width: 25%; } .matrix-skel-bar.w-40 { width: 40%; } .matrix-skel-bar.w-45 { width: 45%; } .matrix-skel-bar.w-65 { width: 65%; } .matrix-skel-bar.w-75 { width: 75%; } .matrix-skel-bar.w-100 { width: 100%; }
