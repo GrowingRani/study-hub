@@ -1509,10 +1509,6 @@ function setupMobileFilterSwipeGestures() {
       // 1. Current tab ka scroll position save karein
       filterTabScrollMemory[ctx.scope][ctx.currentTab] = ctx.scrollEl.scrollTop;
 
-      if (typeof navigator !== "undefined" && navigator.vibrate) {
-        try { navigator.vibrate(10); } catch (err) {}
-      }
-
       // 2. Continuous forward exit glide (no backward bounce)
       const exitTargetX = -direction * Math.max(Math.abs(dx) + 55, Math.min(130, window.innerWidth * 0.34));
       ctx.slideEl.style.transition = "transform 0.13s cubic-bezier(0.32, 0, 0.67, 0), opacity 0.13s ease-out";
@@ -8993,9 +8989,12 @@ window.filterReadMode = function(t) {
 function renderQuizUI() {
   const container = document.getElementById("practiceContainer");
   if (!container) return;
-  const prevFilterScrollLeft = container.querySelector(".quiz-filter-strip")?.scrollLeft || 0;
-  container.innerHTML = "";
   const isMB = currentPracticeContext?.type === "mistake_bank";
+  let existingBanner = localQuizState.isFinished ? container.querySelector(".quiz-score-banner") : null;
+
+  if (!existingBanner) {
+    container.innerHTML = "";
+  }
 
   if (localQuizState.isFinished) {
     const totalQ = practiceQuestions.length;
@@ -9018,93 +9017,98 @@ function renderQuizUI() {
       if (isWr || isSt || isUnatt) priorityCount++;
     });
 
-    const banner = document.createElement("div");
-    banner.className = "quiz-score-banner";
-    banner.innerHTML = `
-      <div class="quiz-score-header">
-        <h4 class="quiz-score-header-title">📊 Session Scorecard</h4>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <span class="quiz-score-badge">${attCount} / ${totalQ} SOLVED</span>
-          <button type="button" class="btn-retake-glyph" onclick="triggerQuizRetake()" title="Retake Quiz from Question 1">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="1 4 1 10 7 10"></polyline>
-              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-            </svg>
-          </button>
-        </div>
-      </div>
-      <div class="quiz-score-grid">
-        ${isMB ? `
-          <div class="quiz-score-item stat-item-score">
-            <span class="label">Attempted</span>
-            <span class="value" style="color:var(--tcs-blue-accent);">${attCount} <small style="font-size:10px; opacity:0.7;">/${totalQ}</small></span>
-          </div>
-          <div class="quiz-score-item stat-item-accuracy">
-            <span class="label">Accuracy</span>
-            <span class="value" style="color:var(--c-review);">${acc}%</span>
-          </div>
-          <div class="quiz-score-item stat-item-promoted">
-            <span class="label">Promoted</span>
-            <span class="value" style="color:var(--success-dark);">${corrCount} ✅</span>
-          </div>
-          <div class="quiz-score-item stat-item-demoted">
-            <span class="label">Demoted</span>
-            <span class="value" style="color:var(--danger-dark);">${wrCount} ⚠️</span>
-          </div>
-          <div class="quiz-score-item stat-item-unattempted">
-            <span class="label">Skipped</span>
-            <span class="value" style="color:var(--text-muted);">${unattCount}</span>
-          </div>
-          <div class="quiz-score-item stat-item-rate">
-            <span class="label">Cleared</span>
-            <span class="value" style="color:var(--success);">${totalQ > 0 ? Math.round((corrCount / totalQ) * 100) : 0}%</span>
-          </div>
-        ` : `
-          <div class="quiz-score-item stat-item-score">
-            <span class="label">Score</span>
-            <span class="value" style="color:var(--tcs-blue-accent);">${score.toFixed(2)} <small style="font-size:10px; opacity:0.7;">/${maxMarks}</small></span>
-          </div>
-          <div class="quiz-score-item stat-item-accuracy">
-            <span class="label">Accuracy</span>
-            <span class="value" style="color:var(--c-review);">${acc}%</span>
-          </div>
-          <div class="quiz-score-item stat-item-rate">
-            <span class="label">Attempted</span>
-            <span class="value" style="color:var(--warning-dark);">${attRate}%</span>
-          </div>
-          <div class="quiz-score-item stat-item-correct">
-            <span class="label">Correct</span>
-            <span class="value" style="color:var(--success-dark);">+${corrCount}</span>
-          </div>
-          <div class="quiz-score-item stat-item-incorrect">
-            <span class="label">Wrong</span>
-            <span class="value" style="color:var(--danger-dark);">-${wrCount}</span>
-          </div>
-          <div class="quiz-score-item stat-item-unattempted">
-            <span class="label">Skipped</span>
-            <span class="value" style="color:var(--text-muted);">${unattCount}</span>
-          </div>
-        `}
-      </div>
-      <div class="quiz-filter-strip">
-        <button type="button" class="quiz-chip-btn ${localQuizState.filter === 'all' ? 'active' : ''}" onclick="filterQuizReview('all')">All (${totalQ})</button>
-        <button type="button" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions">Priority (${priorityCount})</button>
-        <button type="button" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')">Mistakes (${wrCount})</button>
-        <button type="button" class="quiz-chip-btn chip-skipped ${localQuizState.filter === 'skipped' ? 'active' : ''}" onclick="filterQuizReview('skipped')">Skipped (${unattCount})</button>
-        <button type="button" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')">Starred (${stCount})</button>
-        ${(() => {
-          const masteredStarCnt = practiceQuestions.filter((q, i) => localQuizState.answers[i]?.isCorrect && isQuestionStarred(q.id)).length;
-          return masteredStarCnt > 0
-            ? `<button type="button" class="quiz-chip-btn chip-unstar-mastered" onclick="triggerQuizUnstarMastered()" title="Remove starred status from questions answered correctly in this session">✨ Unstar Mastered (${masteredStarCnt})</button>`
-            : "";
-        })()}
-      </div>
+    const masteredStarCnt = practiceQuestions.filter((q, i) => localQuizState.answers[i]?.isCorrect && isQuestionStarred(q.id)).length;
+    const filterStripHtml = `
+      <button type="button" class="quiz-chip-btn ${localQuizState.filter === 'all' ? 'active' : ''}" onclick="filterQuizReview('all')">All (${totalQ})</button>
+      <button type="button" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions">Priority (${priorityCount})</button>
+      <button type="button" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')">Mistakes (${wrCount})</button>
+      <button type="button" class="quiz-chip-btn chip-skipped ${localQuizState.filter === 'skipped' ? 'active' : ''}" onclick="filterQuizReview('skipped')">Skipped (${unattCount})</button>
+      <button type="button" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')">Starred (${stCount})</button>
+      ${masteredStarCnt > 0
+        ? `<button type="button" class="quiz-chip-btn chip-unstar-mastered" onclick="triggerQuizUnstarMastered()" title="Remove starred status from questions answered correctly in this session">✨ Unstar Mastered (${masteredStarCnt})</button>`
+        : ""}
     `;
-    container.appendChild(banner);
-    const newStrip = banner.querySelector(".quiz-filter-strip");
-    if (newStrip && prevFilterScrollLeft > 0) {
-      newStrip.scrollLeft = prevFilterScrollLeft;
-      requestAnimationFrame(() => { newStrip.scrollLeft = prevFilterScrollLeft; });
+
+    if (existingBanner) {
+      // Scorecard ko touch kiye bina sirf filter strip ke active state update karein
+      const strip = existingBanner.querySelector(".quiz-filter-strip");
+      if (strip) {
+        const prevStripScroll = strip.scrollLeft;
+        strip.innerHTML = filterStripHtml;
+        strip.scrollLeft = prevStripScroll;
+      }
+    } else {
+      const banner = document.createElement("div");
+      banner.className = "quiz-score-banner";
+      banner.innerHTML = `
+        <div class="quiz-score-header">
+          <h4 class="quiz-score-header-title">📊 Session Scorecard</h4>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="quiz-score-badge">${attCount} / ${totalQ} SOLVED</span>
+            <button type="button" class="btn-retake-glyph" onclick="triggerQuizRetake()" title="Retake Quiz from Question 1">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="quiz-score-grid">
+          ${isMB ? `
+            <div class="quiz-score-item stat-item-score">
+              <span class="label">Attempted</span>
+              <span class="value" style="color:var(--tcs-blue-accent);">${attCount} <small style="font-size:10px; opacity:0.7;">/${totalQ}</small></span>
+            </div>
+            <div class="quiz-score-item stat-item-accuracy">
+              <span class="label">Accuracy</span>
+              <span class="value" style="color:var(--c-review);">${acc}%</span>
+            </div>
+            <div class="quiz-score-item stat-item-promoted">
+              <span class="label">Promoted</span>
+              <span class="value" style="color:var(--success-dark);">${corrCount} ✅</span>
+            </div>
+            <div class="quiz-score-item stat-item-demoted">
+              <span class="label">Demoted</span>
+              <span class="value" style="color:var(--danger-dark);">${wrCount} ⚠️</span>
+            </div>
+            <div class="quiz-score-item stat-item-unattempted">
+              <span class="label">Skipped</span>
+              <span class="value" style="color:var(--text-muted);">${unattCount}</span>
+            </div>
+            <div class="quiz-score-item stat-item-rate">
+              <span class="label">Cleared</span>
+              <span class="value" style="color:var(--success);">${totalQ > 0 ? Math.round((corrCount / totalQ) * 100) : 0}%</span>
+            </div>
+          ` : `
+            <div class="quiz-score-item stat-item-score">
+              <span class="label">Score</span>
+              <span class="value" style="color:var(--tcs-blue-accent);">${score.toFixed(2)} <small style="font-size:10px; opacity:0.7;">/${maxMarks}</small></span>
+            </div>
+            <div class="quiz-score-item stat-item-accuracy">
+              <span class="label">Accuracy</span>
+              <span class="value" style="color:var(--c-review);">${acc}%</span>
+            </div>
+            <div class="quiz-score-item stat-item-rate">
+              <span class="label">Attempted</span>
+              <span class="value" style="color:var(--warning-dark);">${attRate}%</span>
+            </div>
+            <div class="quiz-score-item stat-item-correct">
+              <span class="label">Correct</span>
+              <span class="value" style="color:var(--success-dark);">+${corrCount}</span>
+            </div>
+            <div class="quiz-score-item stat-item-incorrect">
+              <span class="label">Wrong</span>
+              <span class="value" style="color:var(--danger-dark);">-${wrCount}</span>
+            </div>
+            <div class="quiz-score-item stat-item-unattempted">
+              <span class="label">Skipped</span>
+              <span class="value" style="color:var(--text-muted);">${unattCount}</span>
+            </div>
+          `}
+        </div>
+        <div class="quiz-filter-strip">${filterStripHtml}</div>
+      `;
+      container.appendChild(banner);
     }
   }
 
@@ -9125,7 +9129,19 @@ function renderQuizUI() {
     // 🚀 USE UNIVERSAL CARD BUILDER
     quizFrag.appendChild(buildQuestionCardDOM(q, idx, 'quiz', localQuizState));
   });
-  container.appendChild(quizFrag);
+
+  if (localQuizState.isFinished) {
+    let streamEl = container.querySelector(".quiz-cards-stream");
+    if (!streamEl) {
+      streamEl = document.createElement("div");
+      streamEl.className = "quiz-cards-stream";
+      container.appendChild(streamEl);
+    }
+    streamEl.innerHTML = "";
+    streamEl.appendChild(quizFrag);
+  } else {
+    container.appendChild(quizFrag);
+  }
 
   if (!localQuizState.isFinished) {
     const f = document.createElement("div");
