@@ -907,6 +907,7 @@ window.addEventListener("DOMContentLoaded", () => {
   setupAppEvents(); 
   initAuthSessionWatcher(); 
   setupMobileExamGestures();
+  setupMobileFilterSwipeGestures();
   initAnalyticsCarousels();
   initPlaylistSwipeGestures();
   initSetCardLongPress();
@@ -1314,6 +1315,236 @@ function setupMobileExamGestures() {
       }
     }
   }, { passive: true });
+}
+
+const filterTabScrollMemory = { solutions: {}, read: {}, quiz: {} };
+
+function getSwipeFilterContext(view) {
+  const isModalOpen = Boolean(
+    document.querySelector("#questionFlagBottomSheetOverlay.open, #stageSortBottomSheetOverlay.open") ||
+    document.getElementById("practiceModeSwitcherSheet")?.style.display === "block" ||
+    document.getElementById("appNoticeModal")?.style.display === "flex"
+  );
+  if (isModalOpen) return null;
+
+  if (view === "solutions") {
+    const scrollEl = document.getElementById("solutionsContainer");
+    if (!scrollEl) return null;
+    return {
+      scope: "solutions",
+      tabs: ["all", "priority", "wrong", "skipped", "marked"],
+      currentTab: currentSolutionsFilter,
+      scrollEl,
+      slideEl: scrollEl,
+      applyFn: (tab) => filterSolutionsView(tab)
+    };
+  }
+
+  if (view === "practice") {
+    const scrollEl = document.getElementById("practiceContainer");
+    if (!scrollEl) return null;
+
+    if (activePracticeMode === "read") {
+      return {
+        scope: "read",
+        tabs: ["all", "starred"],
+        currentTab: localReadState.filter,
+        scrollEl,
+        slideEl: scrollEl,
+        applyFn: (tab) => filterReadMode(tab)
+      };
+    }
+
+    if (activePracticeMode === "quiz" && localQuizState.isFinished) {
+      // Score banner ko stationary rakhne ke liye cards ko .quiz-cards-stream mein wrap karein
+      let streamEl = scrollEl.querySelector(".quiz-cards-stream");
+      if (!streamEl) {
+        streamEl = document.createElement("div");
+        streamEl.className = "quiz-cards-stream";
+        Array.from(scrollEl.children).forEach(child => {
+          if (!child.classList.contains("quiz-score-banner")) {
+            streamEl.appendChild(child);
+          }
+        });
+        scrollEl.appendChild(streamEl);
+      }
+
+      return {
+        scope: "quiz",
+        tabs: ["all", "priority", "wrong", "skipped", "starred"],
+        currentTab: localQuizState.filter,
+        scrollEl,
+        slideEl: streamEl,
+        applyFn: (tab) => filterQuizReview(tab)
+      };
+    }
+  }
+
+  return null;
+}
+
+function setupMobileFilterSwipeGestures() {
+  const containers = [
+    { el: document.getElementById("solutionsContainer"), view: "solutions" },
+    { el: document.getElementById("practiceContainer"), view: "practice" }
+  ];
+
+  const EDGE_DEADZONE = 30;
+  const VELOCITY_THRESHOLD = 0.35;
+
+  containers.forEach(({ el, view }) => {
+    if (!el) return;
+
+    let startX = 0, startY = 0, startTime = 0;
+    let gestureLock = null; // null | "horizontal" | "vertical"
+    let activeCtx = null;
+
+    const resetTransformSmoothly = (targetEl) => {
+      if (!targetEl) return;
+      targetEl.style.transition = "transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)";
+      targetEl.style.transform = "translate3d(0, 0, 0)";
+      setTimeout(() => {
+        targetEl.style.transition = "";
+        targetEl.style.transform = "";
+      }, 230);
+    };
+
+    el.addEventListener("touchstart", (e) => {
+      gestureLock = null;
+      activeCtx = null;
+
+      if (window.innerWidth > 768 || e.touches.length !== 1) return;
+
+      const touch = e.touches[0];
+      if (
+        touch.clientX <= EDGE_DEADZONE ||
+        touch.clientX >= (window.innerWidth - EDGE_DEADZONE) ||
+        e.target.closest(".quiz-filter-strip, .solutions-filter-strip, .read-filter-strip, button, input, select, textarea")
+      ) {
+        gestureLock = "vertical";
+        return;
+      }
+
+      const ctx = getSwipeFilterContext(view);
+      if (!ctx) {
+        gestureLock = "vertical";
+        return;
+      }
+
+      activeCtx = ctx;
+      startX = touch.clientX;
+      startY = touch.clientY;
+      startTime = Date.now();
+    }, { passive: true });
+
+    el.addEventListener("touchmove", (e) => {
+      if (!activeCtx || gestureLock === "vertical") return;
+      if (e.touches.length !== 1) {
+        resetTransformSmoothly(activeCtx.slideEl);
+        gestureLock = "vertical";
+        return;
+      }
+
+      const touch = e.touches[0];
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+
+      if (gestureLock === null) {
+        if (Math.max(absX, absY) < 10) return;
+        gestureLock = absX > absY * 1.45 ? "horizontal" : "vertical";
+        if (gestureLock === "vertical") return;
+      }
+
+      if (e.cancelable) e.preventDefault();
+
+      const currIdx = activeCtx.tabs.indexOf(activeCtx.currentTab);
+      const isAtBoundary = (currIdx === 0 && dx > 0) || (currIdx === activeCtx.tabs.length - 1 && dx < 0);
+
+      // Boundary par damped rubber-band resistance, warna live finger tracking
+      const visualDx = isAtBoundary
+        ? Math.sign(dx) * Math.min(46, Math.pow(absX, 0.72))
+        : dx * 0.85;
+
+      activeCtx.slideEl.style.transition = "none";
+      activeCtx.slideEl.style.transform = `translate3d(${visualDx}px, 0, 0)`;
+    }, { passive: false });
+
+    const finishGesture = (e, isCancelled = false) => {
+      if (!activeCtx || gestureLock !== "horizontal") {
+        gestureLock = null;
+        activeCtx = null;
+        return;
+      }
+
+      const ctx = activeCtx;
+      gestureLock = null;
+      activeCtx = null;
+
+      if (isCancelled || !e.changedTouches?.length) {
+        return resetTransformSmoothly(ctx.slideEl);
+      }
+
+      const touch = e.changedTouches[0];
+      const dx = touch.clientX - startX;
+      const duration = Math.max(1, Date.now() - startTime);
+      const velocity = Math.abs(dx) / duration;
+      const distanceThreshold = Math.min(120, window.innerWidth * 0.28);
+
+      const direction = dx < 0 ? 1 : -1; // Left swipe = Next (+1), Right swipe = Prev (-1)
+      const currIdx = ctx.tabs.indexOf(ctx.currentTab);
+      const nextIdx = currIdx + direction;
+      const shouldCommit =
+        nextIdx >= 0 &&
+        nextIdx < ctx.tabs.length &&
+        (Math.abs(dx) >= distanceThreshold || (Math.abs(dx) >= 42 && velocity >= VELOCITY_THRESHOLD));
+
+      if (!shouldCommit) {
+        return resetTransformSmoothly(ctx.slideEl);
+      }
+
+      const nextTab = ctx.tabs[nextIdx];
+
+      // 1. Current tab ka scroll position save karein
+      filterTabScrollMemory[ctx.scope][ctx.currentTab] = ctx.scrollEl.scrollTop;
+
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        try { navigator.vibrate(10); } catch (err) {}
+      }
+
+      // 2. Smooth exit glide, tab switch, aur scroll restore
+      ctx.slideEl.style.transition = "transform 0.11s ease-out, opacity 0.11s ease-out";
+      ctx.slideEl.style.transform = `translate3d(${-direction * 44}px, 0, 0)`;
+      ctx.slideEl.style.opacity = "0.25";
+
+      setTimeout(() => {
+        ctx.applyFn(nextTab);
+
+        // Naye DOM par scroll restore + active chip auto-center
+        const freshCtx = getSwipeFilterContext(view) || ctx;
+        freshCtx.scrollEl.scrollTop = filterTabScrollMemory[ctx.scope][nextTab] || 0;
+
+        const activeChip =
+          freshCtx.scrollEl.parentElement?.querySelector(".sol-filter-btn.active, .read-filter-btn.active") ||
+          freshCtx.scrollEl.querySelector(".quiz-chip-btn.active");
+        if (activeChip) {
+          activeChip.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+        }
+
+        const animClass = direction > 0 ? "tab-slide-left" : "tab-slide-right";
+        freshCtx.slideEl.style.transition = "";
+        freshCtx.slideEl.style.transform = "";
+        freshCtx.slideEl.style.opacity = "";
+        freshCtx.slideEl.classList.remove("tab-slide-left", "tab-slide-right");
+        void freshCtx.slideEl.offsetWidth;
+        freshCtx.slideEl.classList.add(animClass);
+      }, 110);
+    };
+
+    el.addEventListener("touchend", (e) => finishGesture(e, false), { passive: true });
+    el.addEventListener("touchcancel", (e) => finishGesture(e, true), { passive: true });
+  });
 }
 
 window.updateBottomNav = function(clickedBtn) {
@@ -7360,6 +7591,7 @@ function renderSolutionsUI() {
 
   const totalCount = testQuestions.length;
   let wrongCount = 0;
+  let skippedCount = 0;
   let markedCount = 0;
   let priorityCount = 0;
 
@@ -7372,6 +7604,7 @@ function renderSolutionsUI() {
     const isSkipped = Boolean(!uAns);
 
     if (isWrong) wrongCount++;
+    if (isSkipped) skippedCount++;
     if (isMarked) markedCount++;
     if (isWrong || isSkipped || isMarked) priorityCount++;
   });
@@ -7398,6 +7631,10 @@ function renderSolutionsUI() {
       <span>Mistakes</span>
       <span class="filter-badge">${wrongCount}</span>
     </button>
+    <button type="button" class="sol-filter-btn btn-skipped ${currentSolutionsFilter === 'skipped' ? 'active' : ''}" onclick="filterSolutionsView('skipped')" title="Unattempted / Skipped Questions">
+      <span>Skipped</span>
+      <span class="filter-badge">${skippedCount}</span>
+    </button>
     <button type="button" class="sol-filter-btn btn-marked ${currentSolutionsFilter === 'marked' ? 'active' : ''}" onclick="filterSolutionsView('marked')" title="Questions Marked for Review">
       <span>Marked</span>
       <span class="filter-badge">${markedCount}</span>
@@ -7420,6 +7657,7 @@ function renderSolutionsUI() {
     const isMarked = Boolean(resp && (resp.status === 3 || resp.status === 4));
 
     if (currentSolutionsFilter === 'wrong' && !isWrong) return;
+    if (currentSolutionsFilter === 'skipped' && !isSkipped) return;
     if (currentSolutionsFilter === 'marked' && !isMarked) return;
     if (currentSolutionsFilter === 'priority' && !(isWrong || isSkipped || isMarked)) return;
 
@@ -7437,6 +7675,12 @@ function renderSolutionsUI() {
         <div style="font-size:32px; margin-bottom:10px;">🎯</div>
         <strong style="color:var(--success-dark); font-size:15px; display:block;">Zero Mistakes!</strong>
         <p style="margin-top:4px; font-weight:500; font-size:12.5px;">You answered every attempted question correctly in this session.</p>
+      `;
+    } else if (currentSolutionsFilter === 'skipped') {
+      emptyNotice.innerHTML = `
+        <div style="font-size:32px; margin-bottom:10px;">⚡</div>
+        <strong style="color:var(--tcs-blue-accent); font-size:15px; display:block;">Zero Skipped Questions!</strong>
+        <p style="margin-top:4px; font-weight:500; font-size:12.5px;">You attempted every single question in this assessment.</p>
       `;
     } else if (currentSolutionsFilter === 'marked') {
       emptyNotice.innerHTML = `
@@ -8836,6 +9080,7 @@ function renderQuizUI() {
         <button type="button" class="quiz-chip-btn ${localQuizState.filter === 'all' ? 'active' : ''}" onclick="filterQuizReview('all')">All (${totalQ})</button>
         <button type="button" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions">Priority (${priorityCount})</button>
         <button type="button" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')">Mistakes (${wrCount})</button>
+        <button type="button" class="quiz-chip-btn chip-skipped ${localQuizState.filter === 'skipped' ? 'active' : ''}" onclick="filterQuizReview('skipped')">Skipped (${unattCount})</button>
         <button type="button" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')">Starred (${stCount})</button>
         ${(() => {
           const masteredStarCnt = practiceQuestions.filter((q, i) => localQuizState.answers[i]?.isCorrect && isQuestionStarred(q.id)).length;
@@ -8862,6 +9107,7 @@ function renderQuizUI() {
 
     if (localQuizState.isFinished) {
       if (localQuizState.filter === 'wrong' && !isWr) return;
+      if (localQuizState.filter === 'skipped' && isAns) return;
       if (localQuizState.filter === 'starred' && !isSt) return;
       if (localQuizState.filter === 'priority' && !(isWr || isSt || isUnatt)) return;
     }

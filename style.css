@@ -1073,6 +1073,8 @@ body.dark-theme #deletePlaylistConfirmModal .notice-icon-badge { background: rgb
 .sol-filter-btn.active.btn-wrong .filter-badge { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
 .sol-filter-btn.active.btn-marked { background: var(--c-review) !important; color: #ffffff !important; border-color: var(--c-review) !important; box-shadow: none !important; }
 .sol-filter-btn.active.btn-marked .filter-badge { background: rgba(255, 255, 255, 0.22) !important; color: #ffffff !important; }
+.sol-filter-btn.active.btn-skipped, .quiz-chip-btn.chip-skipped.active { background: var(--text-secondary) !important; color: var(--bg-panel) !important; border-color: var(--text-secondary) !important; }
+.sol-filter-btn.active.btn-skipped .filter-badge { background: rgba(255, 255, 255, 0.22) !important; color: var(--bg-panel) !important; }
 #viewSolutions .practice-viewport { padding-top: 14px !important; }
 @media screen and (max-width: 768px) { .solutions-filter-strip { padding: 8px 12px !important; } }
 
@@ -1907,4 +1909,22 @@ body.dark-theme .skeleton-shimmer::after { background: linear-gradient(90deg, tr
 
 .matrix-skel-bar { height: 9px; border-radius: 4px; }
 .matrix-skel-bar.h-xs { height: 5px; }
-.matrix-skel-bar.w-25 { width: 25%; } .matrix-skel-bar.w-40 { width: 40%; } .matrix-skel-bar.w-45 { width: 45%; } .matrix-skel-bar.w-65 { width: 65%; } .matrix-skel-bar.w-75 { width: 75%; } .matrix-skel-bar.w-100 { width: 100%; }
+/* 📱 MOBILE STRICT BUTTERY ACCORDION (<768px) */
+@media screen and (max-width: 768px) {
+  #dailyMilestoneCard:not(.milestone-collapsed) #centuryLoadText { max-height: 40px !important; opacity: 1 !important; margin-top: 8px !important; transform: translateY(0) !important; }
+  #dailyMilestoneCard.milestone-collapsed #centuryLoadText { max-height: 0 !important; opacity: 0 !important; margin-top: 0 !important; padding: 0 !important; border: none !important; transform: translateY(-4px) !important; pointer-events: none !important; }
+  #dailyMilestoneCard.milestone-collapsed { padding-top: 10px !important; padding-bottom: 10px !important; margin-bottom: 12px !important; }
+}
+
+/* ==========================================================================
+   INTERACTIVE FILTER TAB SWIPE & STICKY QUIZ CHIPS (MOBILE)
+   ========================================================================== */
+.quiz-cards-stream { will-change: transform, opacity; }
+@keyframes tabSlideFromRight { from { opacity: 0.35; transform: translate3d(26px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+@keyframes tabSlideFromLeft { from { opacity: 0.35; transform: translate3d(-26px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+.tab-slide-left { animation: tabSlideFromRight 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
+.tab-slide-right { animation: tabSlideFromLeft 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
+
+@media screen and (max-width: 768px) {
+  .quiz-score-banner .quiz-filter-strip { position: sticky; top: -14px; z-index: 20; background: var(--bg-panel); padding: 8px 0; margin: 0 -4px; }
+}
