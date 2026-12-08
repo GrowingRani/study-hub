@@ -1528,9 +1528,7 @@ function setupMobileFilterSwipeGestures() {
         const activeChip =
           freshCtx.scrollEl.parentElement?.querySelector(".sol-filter-btn.active, .read-filter-btn.active") ||
           freshCtx.scrollEl.querySelector(".quiz-chip-btn.active");
-        if (activeChip) {
-          activeChip.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-        }
+        centerFilterChipHorizontally(activeChip);
       }, 125);
     };
 
@@ -7571,6 +7569,14 @@ window.openSolutionsView = function() {
   renderSolutionsUI();
 };
 
+function centerFilterChipHorizontally(chipEl) {
+  if (!chipEl) return;
+  const strip = chipEl.closest(".quiz-filter-strip, .solutions-filter-strip, .read-filter-strip");
+  if (!strip) return;
+  const targetLeft = chipEl.offsetLeft - (strip.clientWidth / 2) + (chipEl.offsetWidth / 2);
+  strip.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+}
+
 function animateFilterCardsSlide(targetEl, delta) {
   if (!targetEl || !delta) return;
   const animClass = delta > 0 ? "tab-slide-left" : "tab-slide-right";
@@ -9019,24 +9025,20 @@ function renderQuizUI() {
 
     const masteredStarCnt = practiceQuestions.filter((q, i) => localQuizState.answers[i]?.isCorrect && isQuestionStarred(q.id)).length;
     const filterStripHtml = `
-      <button type="button" class="quiz-chip-btn ${localQuizState.filter === 'all' ? 'active' : ''}" onclick="filterQuizReview('all')">All (${totalQ})</button>
-      <button type="button" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions">Priority (${priorityCount})</button>
-      <button type="button" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')">Mistakes (${wrCount})</button>
-      <button type="button" class="quiz-chip-btn chip-skipped ${localQuizState.filter === 'skipped' ? 'active' : ''}" onclick="filterQuizReview('skipped')">Skipped (${unattCount})</button>
-      <button type="button" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')">Starred (${stCount})</button>
+      <button type="button" data-filter="all" class="quiz-chip-btn ${localQuizState.filter === 'all' ? 'active' : ''}" onclick="filterQuizReview('all')">All (${totalQ})</button>
+      <button type="button" data-filter="priority" class="quiz-chip-btn chip-priority ${localQuizState.filter === 'priority' ? 'active' : ''}" onclick="filterQuizReview('priority')" title="Mistakes, Starred & Unattempted questions">Priority (${priorityCount})</button>
+      <button type="button" data-filter="wrong" class="quiz-chip-btn chip-wrong ${localQuizState.filter === 'wrong' ? 'active' : ''}" onclick="filterQuizReview('wrong')">Mistakes (${wrCount})</button>
+      <button type="button" data-filter="skipped" class="quiz-chip-btn chip-skipped ${localQuizState.filter === 'skipped' ? 'active' : ''}" onclick="filterQuizReview('skipped')">Skipped (${unattCount})</button>
+      <button type="button" data-filter="starred" class="quiz-chip-btn chip-starred ${localQuizState.filter === 'starred' ? 'active' : ''}" onclick="filterQuizReview('starred')">Starred (${stCount})</button>
       ${masteredStarCnt > 0
         ? `<button type="button" class="quiz-chip-btn chip-unstar-mastered" onclick="triggerQuizUnstarMastered()" title="Remove starred status from questions answered correctly in this session">✨ Unstar Mastered (${masteredStarCnt})</button>`
         : ""}
     `;
 
     if (existingBanner) {
-      // Scorecard ko touch kiye bina sirf filter strip ke active state update karein
-      const strip = existingBanner.querySelector(".quiz-filter-strip");
-      if (strip) {
-        const prevStripScroll = strip.scrollLeft;
-        strip.innerHTML = filterStripHtml;
-        strip.scrollLeft = prevStripScroll;
-      }
+      existingBanner.querySelectorAll(".quiz-chip-btn[data-filter]").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-filter") === localQuizState.filter);
+      });
     } else {
       const banner = document.createElement("div");
       banner.className = "quiz-score-banner";

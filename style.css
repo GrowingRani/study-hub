@@ -1926,4 +1926,5 @@ body.dark-theme .skeleton-shimmer::after { background: linear-gradient(90deg, tr
 .tab-slide-right { animation: tabSlideFromLeft 0.26s cubic-bezier(0.22, 1, 0.36, 1); }
 @media screen and (max-width: 768px) {
   .quiz-score-banner .quiz-filter-strip { position: sticky; top: -14px; z-index: 20; background: var(--bg-panel); padding: 8px 0; margin: 0 -4px; }
+  .quiz-cards-stream { min-height: calc(100dvh - 195px); }
 }
