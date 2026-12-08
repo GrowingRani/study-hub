@@ -1073,8 +1073,8 @@ body.dark-theme #deletePlaylistConfirmModal .notice-icon-badge { background: rgb
 .sol-filter-btn.active.btn-wrong .filter-badge { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
 .sol-filter-btn.active.btn-marked { background: var(--c-review) !important; color: #ffffff !important; border-color: var(--c-review) !important; box-shadow: none !important; }
 .sol-filter-btn.active.btn-marked .filter-badge { background: rgba(255, 255, 255, 0.22) !important; color: #ffffff !important; }
-.sol-filter-btn.active.btn-skipped, .quiz-chip-btn.chip-skipped.active { background: var(--text-secondary) !important; color: var(--bg-panel) !important; border-color: var(--text-secondary) !important; }
-.sol-filter-btn.active.btn-skipped .filter-badge { background: rgba(255, 255, 255, 0.22) !important; color: var(--bg-panel) !important; }
+.read-filter-btn.active.btn-starred { background: var(--warning-dark) !important; color: #ffffff !important; border-color: var(--warning-dark) !important; box-shadow: none !important; }
+.read-filter-btn.active.btn-starred .filter-badge { background: rgba(255, 255, 255, 0.22) !important; color: #ffffff !important; }
 #viewSolutions .practice-viewport { padding-top: 14px !important; }
 @media screen and (max-width: 768px) { .solutions-filter-strip { padding: 8px 12px !important; } }
 
@@ -1296,8 +1296,8 @@ body.dark-theme .star-doubletap-burst.is-unstarred svg { stroke: #94a3b8; }
 .read-filter-btn .filter-badge { font-family: var(--font-mono) !important; font-size: 10px !important; font-weight: 800 !important; padding: 1.5px 6.5px !important; border-radius: 10px !important; background: var(--bg-surface-hover) !important; color: inherit; }
 .read-filter-btn.active.btn-all { background: var(--tcs-blue-accent) !important; color: #ffffff !important; border-color: var(--tcs-blue-accent) !important; box-shadow: 0 2px 8px var(--tcs-blue-bg-subtle) !important; }
 .read-filter-btn.active.btn-all .filter-badge { background: rgba(255, 255, 255, 0.25) !important; color: #ffffff !important; }
-.read-filter-btn.active.btn-starred { background: var(--warning-dark) !important; color: #ffffff !important; border-color: var(--warning-dark) !important; box-shadow: none !important; }
-.read-filter-btn.active.btn-starred .filter-badge { background: rgba(255, 255, 255, 0.22) !important; color: #ffffff !important; }
+.sol-filter-btn.active.btn-skipped, .quiz-chip-btn.chip-skipped.active { background: var(--tcs-blue-accent) !important; color: #ffffff !important; border-color: var(--tcs-blue-accent) !important; box-shadow: 0 2px 8px var(--tcs-blue-bg-subtle) !important; }
+.sol-filter-btn.active.btn-skipped .filter-badge { background: rgba(255, 255, 255, 0.25) !important; color: #ffffff !important; }
 #viewPractice .practice-viewport { padding-top: 14px !important; }
 @media screen and (max-width: 768px) { .read-filter-strip { padding: 8px 12px !important; } }
 

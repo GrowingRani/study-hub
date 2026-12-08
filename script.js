@@ -8946,7 +8946,7 @@ function renderReadUI() {
       <span class="filter-badge" id="readTotalBadge">${totalQ}</span>
     </button>
     <button type="button" class="read-filter-btn btn-starred ${localReadState.filter === 'starred' ? 'active' : ''}" onclick="filterReadMode('starred')" title="Starred Questions Only">
-      <span>⭐ Starred</span>
+      <span>Starred</span>
       <span class="filter-badge" id="readStarredBadge">${stCount}</span>
     </button>
   `;
