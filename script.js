@@ -1522,13 +1522,9 @@ function setupMobileFilterSwipeGestures() {
 
         ctx.applyFn(nextTab);
 
+        // Naye DOM par scroll restore (chip auto-center applyFn ke andar se chalega)
         const freshCtx = getSwipeFilterContext(view) || ctx;
         freshCtx.scrollEl.scrollTop = filterTabScrollMemory[ctx.scope][nextTab] || 0;
-
-        const activeChip =
-          freshCtx.scrollEl.parentElement?.querySelector(".sol-filter-btn.active, .read-filter-btn.active") ||
-          freshCtx.scrollEl.querySelector(".quiz-chip-btn.active");
-        centerFilterChipHorizontally(activeChip);
       }, 125);
     };
 
@@ -7573,8 +7569,16 @@ function centerFilterChipHorizontally(chipEl) {
   if (!chipEl) return;
   const strip = chipEl.closest(".quiz-filter-strip, .solutions-filter-strip, .read-filter-strip");
   if (!strip) return;
-  const targetLeft = chipEl.offsetLeft - (strip.clientWidth / 2) + (chipEl.offsetWidth / 2);
-  strip.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+
+  requestAnimationFrame(() => {
+    const stripRect = strip.getBoundingClientRect();
+    const chipRect = chipEl.getBoundingClientRect();
+    const chipCenterInStrip = (chipRect.left - stripRect.left) + strip.scrollLeft + (chipRect.width / 2);
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const targetLeft = Math.min(maxScroll, Math.max(0, chipCenterInStrip - (strip.clientWidth / 2)));
+
+    strip.scrollTo({ left: targetLeft, behavior: "smooth" });
+  });
 }
 
 function animateFilterCardsSlide(targetEl, delta) {
@@ -7591,8 +7595,8 @@ window.filterSolutionsView = function(filterType) {
   currentSolutionsFilter = filterType;
   renderSolutionsUI();
   animateFilterCardsSlide(document.getElementById("solutionsContainer"), delta);
+  centerFilterChipHorizontally(document.querySelector("#solutionsFixedFilterBar .sol-filter-btn.active"));
 };
-
 function renderSolutionsUI() {
   const container = document.getElementById("solutionsContainer");
   if (!container) return;
@@ -9424,8 +9428,8 @@ window.filterQuizReview = function(t) {
   renderQuizUI();
   const streamEl = document.querySelector("#practiceContainer .quiz-cards-stream") || document.getElementById("practiceContainer");
   animateFilterCardsSlide(streamEl, delta);
+  centerFilterChipHorizontally(document.querySelector("#practiceContainer .quiz-chip-btn.active"));
 };
-
 
 
 function renderFlashcardCardDOM() {
