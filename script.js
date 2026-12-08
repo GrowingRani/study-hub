@@ -1513,15 +1513,19 @@ function setupMobileFilterSwipeGestures() {
         try { navigator.vibrate(10); } catch (err) {}
       }
 
-      // 2. Smooth exit glide, tab switch, aur scroll restore
-      ctx.slideEl.style.transition = "transform 0.11s ease-out, opacity 0.11s ease-out";
-      ctx.slideEl.style.transform = `translate3d(${-direction * 44}px, 0, 0)`;
-      ctx.slideEl.style.opacity = "0.25";
+      // 2. Continuous forward exit glide (no backward bounce)
+      const exitTargetX = -direction * Math.max(Math.abs(dx) + 55, Math.min(130, window.innerWidth * 0.34));
+      ctx.slideEl.style.transition = "transform 0.13s cubic-bezier(0.32, 0, 0.67, 0), opacity 0.13s ease-out";
+      ctx.slideEl.style.transform = `translate3d(${exitTargetX}px, 0, 0)`;
+      ctx.slideEl.style.opacity = "0";
 
       setTimeout(() => {
+        ctx.slideEl.style.transition = "";
+        ctx.slideEl.style.transform = "";
+        ctx.slideEl.style.opacity = "";
+
         ctx.applyFn(nextTab);
 
-        // Naye DOM par scroll restore + active chip auto-center
         const freshCtx = getSwipeFilterContext(view) || ctx;
         freshCtx.scrollEl.scrollTop = filterTabScrollMemory[ctx.scope][nextTab] || 0;
 
@@ -1531,15 +1535,7 @@ function setupMobileFilterSwipeGestures() {
         if (activeChip) {
           activeChip.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
         }
-
-        const animClass = direction > 0 ? "tab-slide-left" : "tab-slide-right";
-        freshCtx.slideEl.style.transition = "";
-        freshCtx.slideEl.style.transform = "";
-        freshCtx.slideEl.style.opacity = "";
-        freshCtx.slideEl.classList.remove("tab-slide-left", "tab-slide-right");
-        void freshCtx.slideEl.offsetWidth;
-        freshCtx.slideEl.classList.add(animClass);
-      }, 110);
+      }, 125);
     };
 
     el.addEventListener("touchend", (e) => finishGesture(e, false), { passive: true });
@@ -7579,9 +7575,20 @@ window.openSolutionsView = function() {
   renderSolutionsUI();
 };
 
+function animateFilterCardsSlide(targetEl, delta) {
+  if (!targetEl || !delta) return;
+  const animClass = delta > 0 ? "tab-slide-left" : "tab-slide-right";
+  targetEl.classList.remove("tab-slide-left", "tab-slide-right");
+  void targetEl.offsetWidth;
+  targetEl.classList.add(animClass);
+}
+
 window.filterSolutionsView = function(filterType) {
+  const tabs = ["all", "priority", "wrong", "skipped", "marked"];
+  const delta = tabs.indexOf(filterType) - tabs.indexOf(currentSolutionsFilter);
   currentSolutionsFilter = filterType;
   renderSolutionsUI();
+  animateFilterCardsSlide(document.getElementById("solutionsContainer"), delta);
 };
 
 function renderSolutionsUI() {
@@ -8974,9 +8981,12 @@ function renderReadUI() {
 
 
 
-window.filterReadMode = function(t) { 
-  localReadState.filter = t; 
-  renderReadUI(); 
+window.filterReadMode = function(t) {
+  const tabs = ["all", "starred"];
+  const delta = tabs.indexOf(t) - tabs.indexOf(localReadState.filter);
+  localReadState.filter = t;
+  renderReadUI();
+  animateFilterCardsSlide(document.getElementById("practiceContainer"), delta);
 };
 
 
@@ -9389,9 +9399,13 @@ window.triggerQuizRetake = function() {
   }, 160);
 };
 
-window.filterQuizReview = function(t) { 
-  localQuizState.filter = t; 
-  renderQuizUI(); 
+window.filterQuizReview = function(t) {
+  const tabs = ["all", "priority", "wrong", "skipped", "starred"];
+  const delta = tabs.indexOf(t) - tabs.indexOf(localQuizState.filter);
+  localQuizState.filter = t;
+  renderQuizUI();
+  const streamEl = document.querySelector("#practiceContainer .quiz-cards-stream") || document.getElementById("practiceContainer");
+  animateFilterCardsSlide(streamEl, delta);
 };
 
 
