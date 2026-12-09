@@ -207,6 +207,7 @@ const checkIconSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none
 const crossIconSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
 const threeDotsSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2.35"></circle><circle cx="12" cy="12" r="2.35"></circle><circle cx="12" cy="19" r="2.35"></circle></svg>`;
 const flagIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`;
+const noteIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
 
 function getPinOutlineSvg(size = 15, isUnpin = false) {
   const dim = size ? `width="${size}" height="${size}" ` : "";
@@ -260,6 +261,8 @@ let isLibTopicSearchOpen = false;
 let activeSortSheetScope = "dashboard";
 let userFlaggedQuestions = [];
 let activeFlagTarget = null;
+let userQuestionNotesMap = new Map();
+let activeNoteTarget = null;
 let auditQueueFilter = "all";
 let auditQueueSearchQuery = "";
 let pendingVerifyQuestionId = null;
@@ -1001,6 +1004,7 @@ const OVERLAYS = [
     { id: 'practiceModeSwitcherSheet', action: closePracticeModeSwitcher },
     { id: 'stageSortBottomSheetOverlay', action: closeStageSortSheet },
     { id: 'questionFlagBottomSheetOverlay', action: closeQuestionFlagSheet },
+    { id: 'questionNoteBottomSheetOverlay', action: closeQuestionNoteSheet },
     { id: 'auditQueueModal', action: closeAuditQueueModal },
     { id: 'customMockModal', action: closeCustomMockModal }
   ];
@@ -1321,7 +1325,7 @@ const filterTabScrollMemory = { solutions: {}, read: {}, quiz: {} };
 
 function getSwipeFilterContext(view) {
   const isModalOpen = Boolean(
-    document.querySelector("#questionFlagBottomSheetOverlay.open, #stageSortBottomSheetOverlay.open") ||
+    document.querySelector("#questionFlagBottomSheetOverlay.open, #questionNoteBottomSheetOverlay.open, #stageSortBottomSheetOverlay.open") ||
     document.getElementById("practiceModeSwitcherSheet")?.style.display === "block" ||
     document.getElementById("appNoticeModal")?.style.display === "flex"
   );
@@ -2917,6 +2921,8 @@ async function mountDashboard(isInitialLoad = false) {
     userPlaylistItems = appStorage.getJSON("cache_playlist_items_" + roll, userPlaylistItems);
     userStarredQuestions = appStorage.getJSON("cache_starred_questions_" + roll, userStarredQuestions);
     userStarredQuestionIdSet = new Set((userStarredQuestions || []).map(s => String(s.question_id)));
+    const cachedNotesObj = appStorage.getJSON("cache_question_notes_" + roll, {});
+    userQuestionNotesMap = new Map(Object.entries(cachedNotesObj || {}));
     catalogData = appStorage.getJSON("cache_catalog_data", catalogData);
     rebuildDataIndexes();
   }
@@ -3027,7 +3033,8 @@ async function mountDashboard(isInitialLoad = false) {
     fetchWeakQuestions(),
     fetchTestCatalog(),
     fetchUserQuestionFlags(),
-    fetchUserStarredQuestions()
+    fetchUserStarredQuestions(),
+    fetchUserQuestionNotes()
   ]);
 
   renderPinnedSubtopicsShelf();
@@ -9453,10 +9460,12 @@ function renderFlashcardCardDOM() {
   }
 
   const q = flashcardDeck[0];
+  const fcNote = getQuestionNote(q.id);
   const cOpt = (q.options || []).find(o => isOptionMatching(o.id, q.correctAnswer));
   const cText = cOpt ? getLocalizedText({ en: cOpt.en || cOpt.text, hi: cOpt.hi }) : "";
   const remainingInDeck = flashcardDeck.length;
   const progressPct = Math.round((flashcardMasteredCount / flashcardOriginalCount) * 100);
+
 
   // Stack Depth Visual Logic (2 layers behind)
   const layer1Html = remainingInDeck > 1 ? `<div class="flashcard-stack-layer"></div>` : "";
@@ -9481,14 +9490,16 @@ function renderFlashcardCardDOM() {
       <div class="flashcard-3d-card" id="flashcardBox" onclick="toggleFlashcard3DFlip()">
         <!-- FRONT FACE -->
         <div class="flashcard-face flashcard-front">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <span class="briefing-badge">QUESTION • Q${q.qNum}</span>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span class="briefing-badge">Q${q.qNum}.</span>
             <div style="display:flex; align-items:center; gap:6px;">
+              <button type="button" class="btn-note-q ${fcNote ? 'has-note' : ''}" data-note-qid="${q.id}" onclick="event.stopPropagation(); openQuestionNoteSheet('flashcards', 0)" title="${fcNote ? 'Edit Memory Trick / Note' : 'Add Memory Trick / Note'}">${noteIconSvg}</button>
               <button type="button" class="btn-flag-q ${isQuestionFlagged(q.id) ? 'flagged' : ''}" data-flag-qid="${q.id}" onclick="event.stopPropagation(); openQuestionFlagSheet('flashcards', 0)" title="Flag Question for Backend Fix">${flagIconSvg}</button>
               <button type="button" class="btn-star-q ${isQuestionStarred(q.id) ? 'starred' : ''}" data-star-qid="${q.id}" onclick="event.stopPropagation(); toggleQuestionStar('flashcards', 0)" title="${isQuestionStarred(q.id) ? 'Unstar Question' : 'Star for Revision'}">${starIconSvg}</button>
               <span style="font-size:11px; font-weight:700; color:var(--text-muted);">Tap to Reveal ↺</span>
             </div>
           </div>
+
           <div class="flashcard-content-scroll">
             <h3 style="font-size:17.5px; line-height:1.6; color:var(--text-main); font-weight:600; text-align:center;">
               ${getLocalizedText(q.content)}
@@ -9505,10 +9516,20 @@ function renderFlashcardCardDOM() {
             <span class="briefing-badge" style="background:var(--success-bg-subtle); color:var(--success-dark); border-color:var(--success-border);">ANSWER</span>
             <span style="font-size:11px; font-weight:700; color:var(--text-muted);">Tap to Flip ↻</span>
           </div>
-          <div class="flashcard-content-scroll" style="text-align:center;">
+                    <div class="flashcard-content-scroll" data-fc-scroll-qid="${q.id}" style="text-align:center;">
             <div class="flashcard-punchline">${cText}</div>
+            ${fcNote ? `
+              <div class="sol-personal-note fc-note-strip" data-note-qid="${q.id}" onclick="event.stopPropagation(); openQuestionNoteSheet('flashcards', 0)" title="Tap to edit note">
+                <div class="sol-note-head">
+                  <span class="sol-note-label">💡 Memory Trick</span>
+                  <span class="sol-note-edit-hint">Edit</span>
+                </div>
+                <div class="sol-note-text">${escapeHtmlText(fcNote)}</div>
+              </div>
+            ` : ""}
             <div class="flashcard-context"><strong>Takeaway Context:</strong><br/>${formatExplanation(q.explanation)}</div>
           </div>
+
           <div style="text-align:center; font-size:11px; font-weight:700; color:var(--text-muted); font-family:var(--font-mono);">
             RATE RETENTION TO ADVANCE
           </div>
@@ -9570,6 +9591,7 @@ function setupFlashcardKeyboardShortcuts() {
   isFlashcardListenerActive = true;
 
   window.addEventListener("keydown", (e) => {
+    if (e.target && e.target.closest("input, textarea, select")) return;
     const isPracticeView = document.getElementById("viewPractice")?.style.display === "flex";
     const isFcMode = activePracticeMode === "flashcards"; // 🚀 Clean Variable State
     if (!isPracticeView || !isFcMode || !flashcardDeck.length) return;
@@ -9910,6 +9932,12 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
   card.id = `${mode}Card_${idx}`;
   card.style.marginBottom = isRead ? "16px" : "20px";
 
+  const existingNote = getQuestionNote(q.id);
+  const noteBtnHtml = `
+    <button type="button" class="btn-note-q ${existingNote ? 'has-note' : ''}" data-note-qid="${q.id}" onclick="openQuestionNoteSheet('${mode}', ${idx})" title="${existingNote ? 'Edit Memory Trick / Note' : 'Add Memory Trick / Note'}">
+      ${noteIconSvg}
+    </button>
+  `;
   const isFlagged = isQuestionFlagged(q.id);
   const flagBtnHtml = `
     <button type="button" class="btn-flag-q ${isFlagged ? 'flagged' : ''}" data-flag-qid="${q.id}" onclick="openQuestionFlagSheet('${mode}', ${idx})" title="${isFlagged ? 'Flagged (Tap to Edit or Remove)' : 'Flag Question for Backend Fix'}">
@@ -9921,6 +9949,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
       ${starIconSvg}
     </button>
   `;
+  const canShowNoteNow = Boolean(existingNote && (isRead || showExp));
   const qHeadingText = window.innerWidth <= 768 ? `Q.${q.qNum}` : `Question ${q.qNum}`;
   card.innerHTML = `
     <div class="sol-q-header">
@@ -9929,12 +9958,20 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
         ${badgeHtml}
       </div>
       <div class="sol-q-actions">
+        ${noteBtnHtml}
         ${flagBtnHtml}
         ${starBtnHtml}
       </div>
     </div>
     <div class="sol-content">${getLocalizedText(q.content)}</div>
     <div id="${mode}Opts_${idx}">${oHtml}</div>
+    <div id="${mode}Note_${idx}" class="sol-personal-note" data-note-qid="${q.id}" data-note-mode="${mode}" data-note-idx="${idx}" onclick="openQuestionNoteSheet('${mode}', ${idx})" style="display:${canShowNoteNow ? 'block' : 'none'};" title="Tap to edit note">
+      <div class="sol-note-head">
+        <span class="sol-note-label">💡 Memory Trick</span>
+        <span class="sol-note-edit-hint">Edit</span>
+      </div>
+      <div class="sol-note-text">${escapeHtmlText(existingNote)}</div>
+    </div>
     <div id="${mode}Exp_${idx}" class="sol-explanation" style="display:${(isRead || showExp) ? 'block' : 'none'};"><strong>Explanation:</strong><br/>${formatExplanation(q.explanation)}</div>
   `;
 
@@ -9975,6 +10012,9 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
             }
           }
         });
+
+        const noteEl = document.getElementById(`quizNote_${idx}`);
+        if (noteEl && getQuestionNote(q.id)) noteEl.style.display = "block";
 
         const exp = document.getElementById(`quizExp_${idx}`);
         if (exp) exp.style.display = "block";
@@ -10047,6 +10087,289 @@ function isQuestionStarred(qId) {
   return userStarredQuestionIdSet.has(String(qId));
 }
 
+function escapeHtmlText(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getQuestionNote(qId) {
+  if (!qId) return "";
+  return userQuestionNotesMap.get(String(qId)) || "";
+}
+
+function persistQuestionNotesCache() {
+  if (!currentCandidate?.roll_number) return;
+  appStorage.setJSON("cache_question_notes_" + currentCandidate.roll_number, Object.fromEntries(userQuestionNotesMap));
+}
+
+function queuePendingNoteOp(roll, qIdStr, opPayload) {
+  if (!roll || !qIdStr) return;
+  const key = "pending_note_sync_" + roll;
+  const queue = appStorage.getJSON(key, {});
+  queue[qIdStr] = opPayload;
+  appStorage.setJSON(key, queue);
+}
+
+function clearPendingNoteOp(roll, qIdStr) {
+  if (!roll || !qIdStr) return;
+  const key = "pending_note_sync_" + roll;
+  const queue = appStorage.getJSON(key, {});
+  if (queue && Object.prototype.hasOwnProperty.call(queue, qIdStr)) {
+    delete queue[qIdStr];
+    appStorage.setJSON(key, queue);
+  }
+}
+
+async function flushPendingQuestionNotes(roll) {
+  if (!roll) return;
+  const key = "pending_note_sync_" + roll;
+  const queue = appStorage.getJSON(key, {});
+  const entries = Object.entries(queue || {});
+  if (!entries.length) return;
+
+  for (const [qIdStr, item] of entries) {
+    try {
+      if (item.action === "delete") {
+        const { error } = await supabaseClient
+          .from("question_notes")
+          .delete()
+          .eq("student_roll", roll)
+          .eq("question_id", qIdStr);
+        if (!error) clearPendingNoteOp(roll, qIdStr);
+      } else if (item.action === "upsert" && item.note_text) {
+        const { error } = await supabaseClient
+          .from("question_notes")
+          .upsert({
+            student_roll: roll,
+            question_id: qIdStr,
+            note_text: item.note_text,
+            updated_at: item.updated_at || new Date().toISOString()
+          }, { onConflict: "student_roll,question_id" });
+        if (!error) clearPendingNoteOp(roll, qIdStr);
+      }
+    } catch (e) {
+      break;
+    }
+  }
+}
+
+async function fetchUserQuestionNotes() {
+  if (!currentCandidate?.roll_number) return userQuestionNotesMap;
+  const roll = currentCandidate.roll_number;
+  const cachedObj = appStorage.getJSON("cache_question_notes_" + roll, {});
+  userQuestionNotesMap = new Map(Object.entries(cachedObj || {}));
+
+  try {
+    await flushPendingQuestionNotes(roll);
+    const { data, error } = await supabaseClient
+      .from("question_notes")
+      .select("question_id, note_text")
+      .eq("student_roll", roll);
+    if (!error && Array.isArray(data)) {
+      userQuestionNotesMap = new Map(
+        data
+          .filter(r => r.question_id && String(r.note_text || "").trim())
+          .map(r => [String(r.question_id), String(r.note_text).trim()])
+      );
+      persistQuestionNotesCache();
+    }
+  } catch (err) {
+    console.warn("Question notes sync skipped:", err.message);
+  }
+  return userQuestionNotesMap;
+}
+
+function syncQuestionNoteVisuals(qId, noteText) {
+  const qIdStr = String(qId);
+  const cleanNote = String(noteText || "").trim();
+  const hasNote = Boolean(cleanNote);
+
+  document.querySelectorAll(`.btn-note-q[data-note-qid="${qIdStr}"]`).forEach(btn => {
+    btn.classList.toggle("has-note", hasNote);
+    btn.title = hasNote ? "Edit Memory Trick / Note" : "Add Memory Trick / Note";
+  });
+
+  document.querySelectorAll(`.sol-personal-note[data-note-qid="${qIdStr}"]:not(.fc-note-strip)`).forEach(box => {
+    const textEl = box.querySelector(".sol-note-text");
+    if (textEl) textEl.textContent = cleanNote;
+    const mode = box.getAttribute("data-note-mode");
+    const idx = Number(box.getAttribute("data-note-idx"));
+    const isQuizUnrevealed = mode === "quiz" && !localQuizState.isFinished && localQuizState.answers?.[idx] === undefined;
+    box.style.display = (hasNote && !isQuizUnrevealed) ? "block" : "none";
+  });
+
+  // In-place update on 3D Flashcard back face (zero re-flip animation)
+  const fcScroll = document.querySelector(`.flashcard-content-scroll[data-fc-scroll-qid="${qIdStr}"]`);
+  if (fcScroll) {
+    const existingStrip = fcScroll.querySelector(".fc-note-strip");
+    if (!hasNote) {
+      if (existingStrip) existingStrip.remove();
+    } else if (existingStrip) {
+      const textEl = existingStrip.querySelector(".sol-note-text");
+      if (textEl) textEl.textContent = cleanNote;
+    } else {
+      const punchline = fcScroll.querySelector(".flashcard-punchline");
+      if (punchline) {
+        punchline.insertAdjacentHTML("afterend", `
+          <div class="sol-personal-note fc-note-strip" data-note-qid="${qIdStr}" onclick="event.stopPropagation(); openQuestionNoteSheet('flashcards', 0)" title="Tap to edit note">
+            <div class="sol-note-head">
+              <span class="sol-note-label">💡 Memory Trick</span>
+              <span class="sol-note-edit-hint">Edit</span>
+            </div>
+            <div class="sol-note-text">${escapeHtmlText(cleanNote)}</div>
+          </div>
+        `);
+      }
+    }
+  }
+}
+
+window.openQuestionNoteSheet = function(mode, idx) {
+  let q = null;
+  if (mode === "flashcards") q = flashcardDeck[idx];
+  else if (mode === "review") q = testQuestions[idx];
+  else q = practiceQuestions[idx];
+
+  if (!q || !q.id) return;
+
+  const qIdStr = String(q.id);
+  const existingNote = getQuestionNote(qIdStr);
+  const rawText = getLocalizedText(q.content).replace(/\s+/g, " ").trim();
+  const snippet = rawText.length > 105 ? rawText.substring(0, 102) + "..." : rawText;
+
+  activeNoteTarget = { question_id: qIdStr, mode, idx, hasExisting: Boolean(existingNote) };
+
+  const { overlay, sheet } = openBottomSheetDrawer("questionNoteBottomSheetOverlay", "questionNoteBottomSheet", closeQuestionNoteSheet);
+  const MAX_LEN = 360;
+
+  sheet.innerHTML = `
+    <div class="bottom-sheet-drag-handle" onclick="closeQuestionNoteSheet()"></div>
+    <div class="bottom-sheet-header">
+      <div class="bottom-sheet-title-group">
+        <span class="bottom-sheet-badge">PERSONAL MEMORY TRICK</span>
+        <h4 class="bottom-sheet-title">${existingNote ? "Edit Question Note" : "Add Note / Mnemonic"}</h4>
+      </div>
+      <button type="button" class="btn-close-sheet" onclick="closeQuestionNoteSheet()">✕</button>
+    </div>
+    <div class="note-sheet-body">
+      <div class="flag-gps-preview" title="${escapeHtmlText(snippet)}">Q.${q.qNum}: ${escapeHtmlText(snippet)}</div>
+      <textarea id="inputQuestionNoteText" class="note-textarea" maxlength="${MAX_LEN}" placeholder="Jot down a shortcut, mnemonic, formula, or trap reminder...">${escapeHtmlText(existingNote)}</textarea>
+      <div class="note-char-row">
+        <span>Ctrl + Enter to save</span>
+        <span id="noteCharCounter">${existingNote.length} / ${MAX_LEN}</span>
+      </div>
+      <div class="flag-sheet-actions">
+        ${existingNote ? `<button type="button" class="btn-flag-remove" onclick="deleteQuestionNote('${qIdStr}')">Delete Note</button>` : ""}
+        <button type="button" class="btn-flag-save" onclick="submitQuestionNote()">${existingNote ? "Update Note" : "Save Note"}</button>
+      </div>
+    </div>
+  `;
+
+  showBottomSheetDrawer(overlay, sheet);
+
+  const ta = document.getElementById("inputQuestionNoteText");
+  const counter = document.getElementById("noteCharCounter");
+  if (ta) {
+    ta.addEventListener("input", () => {
+      if (counter) counter.innerText = `${ta.value.length} / ${MAX_LEN}`;
+    });
+    ta.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        submitQuestionNote();
+      }
+    });
+    setTimeout(() => {
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }, 120);
+  }
+};
+
+window.closeQuestionNoteSheet = function() {
+  closeBottomSheetDrawer("questionNoteBottomSheetOverlay", "questionNoteBottomSheet");
+  activeNoteTarget = null;
+};
+
+window.submitQuestionNote = async function() {
+  if (!activeNoteTarget) return;
+  const qIdStr = activeNoteTarget.question_id;
+  const noteVal = (document.getElementById("inputQuestionNoteText")?.value || "").trim();
+
+  if (!noteVal) {
+    return deleteQuestionNote(qIdStr);
+  }
+
+  userQuestionNotesMap.set(qIdStr, noteVal);
+  persistQuestionNotesCache();
+  syncQuestionNoteVisuals(qIdStr, noteVal);
+  closeQuestionNoteSheet();
+  showSelectionToast("💡 Note saved");
+
+  const roll = currentCandidate?.roll_number;
+  if (!roll) return;
+  const nowIso = new Date().toISOString();
+  queuePendingNoteOp(roll, qIdStr, { action: "upsert", note_text: noteVal, updated_at: nowIso });
+  try {
+    const { error } = await supabaseClient
+      .from("question_notes")
+      .upsert({
+        student_roll: roll,
+        question_id: qIdStr,
+        note_text: noteVal,
+        updated_at: nowIso
+      }, { onConflict: "student_roll,question_id" });
+    if (error) throw error;
+    clearPendingNoteOp(roll, qIdStr);
+  } catch (err) {
+    console.error("Note cloud sync failed:", err);
+    showSelectionToast("Saved locally (Cloud sync pending)");
+  }
+};
+
+window.deleteQuestionNote = async function(questionId) {
+  if (!questionId) return;
+  const qIdStr = String(questionId);
+  const prevNote = getQuestionNote(qIdStr);
+
+  closeQuestionNoteSheet();
+  userQuestionNotesMap.delete(qIdStr);
+  persistQuestionNotesCache();
+  syncQuestionNoteVisuals(qIdStr, "");
+
+  showSelectionToast("Note deleted", prevNote ? async () => {
+    userQuestionNotesMap.set(qIdStr, prevNote);
+    persistQuestionNotesCache();
+    syncQuestionNoteVisuals(qIdStr, prevNote);
+    showSelectionToast("Note restored");
+    if (currentCandidate?.roll_number) {
+      await supabaseClient.from("question_notes").upsert({
+        student_roll: currentCandidate.roll_number,
+        question_id: qIdStr,
+        note_text: prevNote,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "student_roll,question_id" });
+    }
+  } : null);
+
+  const roll = currentCandidate?.roll_number;
+  if (!roll) return;
+  queuePendingNoteOp(roll, qIdStr, { action: "delete" });
+  try {
+    const { error } = await supabaseClient
+      .from("question_notes")
+      .delete()
+      .eq("student_roll", roll)
+      .eq("question_id", qIdStr);
+    if (error) throw error;
+    clearPendingNoteOp(roll, qIdStr);
+  } catch (err) {
+    console.error("Note delete sync failed:", err);
+  }
+};
 function resolveQuestionOriginMeta(q, idx = 0) {
   const resolvedTestId = q.testId || activeTest?.id || (currentPracticeContext?.type === "test" ? currentPracticeContext.id : "");
   const catEntry = resolvedTestId && Number(resolvedTestId) > 0 ? catalogMap.get(String(resolvedTestId)) : null;
