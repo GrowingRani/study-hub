@@ -872,7 +872,7 @@ function initSetCardLongPress() {
       lpTimer = null;
       suppressNextClick = true;
       if (typeof navigator !== "undefined" && navigator.vibrate) {
-        try { navigator.vibrate(6); } catch (err) {}
+        try { navigator.vibrate(18); } catch (err) {}
       }
       onLongPressAction();
       setTimeout(() => { suppressNextClick = false; }, 450);
@@ -1023,7 +1023,7 @@ function initQuestionCardLongPress() {
       lpTimer = null;
       suppressCardClick = true;
       if (typeof navigator !== "undefined" && navigator.vibrate) {
-        try { navigator.vibrate(18); } catch (err) {}
+        try { navigator.vibrate(3); } catch (err) {}
       }
       card.classList.add("q-card-lp-pulse");
       setTimeout(() => card.classList.remove("q-card-lp-pulse"), 240);
