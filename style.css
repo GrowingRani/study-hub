@@ -1946,3 +1946,19 @@ body.dark-theme .skeleton-shimmer::after { background: linear-gradient(90deg, tr
   .quiz-score-banner .quiz-filter-strip { position: sticky; top: -14px; z-index: 20; background: var(--bg-panel); padding: 8px 4px; margin: 0 -4px; width: calc(100% + 8px); }
   .quiz-cards-stream { min-height: calc(100dvh - 195px); }
 }
+
+/* ==========================================================================
+   LONG-PRESS FLOATING QUICK ACTION PILL (NOTE & FLAG)
+   ========================================================================== */
+.solution-card.q-card-lp-pulse { transform: scale(0.988); border-color: var(--tcs-blue-accent) !important; transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease !important; }
+.q-quick-action-pill { position: fixed; z-index: 3450; display: none; align-items: center; gap: 4px; padding: 5px; border-radius: 999px; background: var(--bg-glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1.5px solid var(--border-hover); box-shadow: 0 12px 30px rgba(15, 23, 42, 0.24), 0 2px 8px rgba(15, 23, 42, 0.08); transform: translate(-50%, 6px) scale(0.9); opacity: 0; pointer-events: none; transition: opacity 0.16s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+body.dark-theme .q-quick-action-pill { border-color: rgba(56, 189, 248, 0.34); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04); }
+.q-quick-action-pill.show { opacity: 1; transform: translate(-50%, 0) scale(1); pointer-events: auto; }
+.q-pill-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 13px; border: none; border-radius: 999px; background: transparent; color: var(--text-main); font-family: var(--font-family); font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease; -webkit-tap-highlight-color: transparent; }
+.q-pill-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+.q-pill-btn:hover { background: var(--bg-surface-elevated); }
+.q-pill-btn:active { transform: scale(0.94); }
+.q-pill-btn.is-note-active { background: var(--tcs-blue-bg-subtle); color: var(--tcs-blue-accent); }
+.q-pill-btn.is-flag-active { background: var(--danger-bg-subtle); color: var(--danger-dark); }
+.q-pill-divider { width: 1px; height: 18px; background: var(--border-color); flex-shrink: 0; }
+

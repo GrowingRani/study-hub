@@ -897,7 +897,183 @@ function initSetCardLongPress() {
   }, true);
 }
 
+// 🪄 LONG-PRESS FLOATING QUICK ACTION PILL (NOTE & FLAG IN READ / QUIZ / SOLUTIONS)
+let _qPillDismissTimer = null;
+
+window.closeQuestionQuickActionPill = function() {
+  const pill = document.getElementById("questionQuickActionPill");
+  if (!pill) return false;
+  const wasOpen = pill.classList.contains("show") || pill.style.display === "inline-flex";
+  pill.classList.remove("show");
+  pill.style.pointerEvents = "none";
+  if (_qPillDismissTimer) {
+    clearTimeout(_qPillDismissTimer);
+    _qPillDismissTimer = null;
+  }
+  setTimeout(() => {
+    if (!pill.classList.contains("show")) pill.style.display = "none";
+  }, 180);
+  return wasOpen;
+};
+
+window.triggerQuickPillAction = function(actionType, mode, idx) {
+  closeQuestionQuickActionPill();
+  if (actionType === "note") {
+    openQuestionNoteSheet(mode, idx);
+  } else if (actionType === "flag") {
+    openQuestionFlagSheet(mode, idx);
+  }
+};
+
+function openQuestionQuickActionPill(mode, idx, clientX, clientY) {
+  const q = mode === "review" ? testQuestions[idx] : practiceQuestions[idx];
+  if (!q || !q.id) return;
+
+  const hasNote = Boolean(getQuestionNote(q.id));
+  const isFlagged = isQuestionFlagged(q.id);
+
+  let pill = document.getElementById("questionQuickActionPill");
+  if (!pill) {
+    pill = document.createElement("div");
+    pill.id = "questionQuickActionPill";
+    pill.className = "q-quick-action-pill";
+    document.body.appendChild(pill);
+  }
+
+  pill.innerHTML = `
+    <button type="button" class="q-pill-btn ${hasNote ? "is-note-active" : ""}" onclick="triggerQuickPillAction('note', '${mode}', ${idx})">
+      ${noteIconSvg}
+      <span>${hasNote ? "Edit Note" : "Add Note"}</span>
+    </button>
+    <span class="q-pill-divider"></span>
+    <button type="button" class="q-pill-btn ${isFlagged ? "is-flag-active" : ""}" onclick="triggerQuickPillAction('flag', '${mode}', ${idx})">
+      ${flagIconSvg}
+      <span>${isFlagged ? "Flagged" : "Flag"}</span>
+    </button>
+  `;
+
+  pill.classList.remove("show");
+  pill.style.display = "inline-flex";
+  pill.style.left = "0px";
+  pill.style.top = "0px";
+
+  const pillW = pill.offsetWidth || 210;
+  const pillH = pill.offsetHeight || 44;
+  const halfW = (pillW / 2) + 12;
+  const safeX = Math.max(halfW, Math.min(window.innerWidth - halfW, clientX));
+  const topAbove = clientY - pillH - 22;
+  const safeY = topAbove >= 14
+    ? topAbove
+    : Math.min(window.innerHeight - pillH - 14, clientY + 24);
+
+  pill.style.left = `${safeX}px`;
+  pill.style.top = `${safeY}px`;
+
+  requestAnimationFrame(() => {
+    pill.classList.add("show");
+  });
+
+  if (_qPillDismissTimer) clearTimeout(_qPillDismissTimer);
+  _qPillDismissTimer = setTimeout(() => {
+    closeQuestionQuickActionPill();
+  }, 4500);
+}
+
+function initQuestionCardLongPress() {
+  let lpTimer = null;
+  let startX = 0, startY = 0;
+  let suppressNextClick = false;
+
+  const clearLp = () => {
+    if (lpTimer) {
+      clearTimeout(lpTimer);
+      lpTimer = null;
+    }
+  };
+
+  const handlePressStart = (clientX, clientY, target) => {
+    if (!target || target.closest("button, input, textarea, select, .sol-personal-note, #questionQuickActionPill")) return;
+
+    const card = target.closest(".solution-card");
+    if (!card) return;
+
+    const match = /^(read|quiz|review)Card_(\d+)$/.exec(card.id || "");
+    if (!match) return;
+
+    const mode = match[1];
+    const idx = Number(match[2]);
+    startX = clientX;
+    startY = clientY;
+    clearLp();
+
+    lpTimer = setTimeout(() => {
+      lpTimer = null;
+      suppressNextClick = true;
+      if (typeof navigator !== "undefined" && navigator.vibrate) {
+        try { navigator.vibrate(18); } catch (err) {}
+      }
+      card.classList.add("q-card-lp-pulse");
+      setTimeout(() => card.classList.remove("q-card-lp-pulse"), 240);
+      openQuestionQuickActionPill(mode, idx, startX, startY);
+      setTimeout(() => { suppressNextClick = false; }, 450);
+    }, 420);
+  };
+
+  // Dismiss pill when tapping outside
+  const dismissOnOutside = (e) => {
+    if (!e.target.closest("#questionQuickActionPill")) {
+      closeQuestionQuickActionPill();
+    }
+  };
+
+  document.addEventListener("touchstart", (e) => {
+    dismissOnOutside(e);
+    if (e.touches.length !== 1) {
+      clearLp();
+      return;
+    }
+    handlePressStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (!lpTimer || !e.touches.length) return;
+    const dx = Math.abs(e.touches[0].clientX - startX);
+    const dy = Math.abs(e.touches[0].clientY - startY);
+    if (dx > 10 || dy > 10) clearLp();
+  }, { passive: true });
+
+  document.addEventListener("touchend", clearLp, { passive: true });
+  document.addEventListener("touchcancel", clearLp, { passive: true });
+
+  // Desktop / Trackpad Mouse Long-Press Support
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    dismissOnOutside(e);
+    handlePressStart(e.clientX, e.clientY, e.target);
+  }, { passive: true });
+
+  document.addEventListener("mousemove", (e) => {
+    if (!lpTimer) return;
+    if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) clearLp();
+  }, { passive: true });
+
+  document.addEventListener("mouseup", clearLp, { passive: true });
+
+  // Auto-dismiss on scroll inside Practice or Solutions
+  document.getElementById("practiceContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
+  document.getElementById("solutionsContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
+
+  document.addEventListener("click", (e) => {
+    if (suppressNextClick) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressNextClick = false;
+    }
+  }, true);
+}
+
 window.addEventListener("DOMContentLoaded", () => {
+
   document.documentElement.style.overscrollBehaviorY = 'none'; 
   document.body.style.overscrollBehaviorY = 'none';
 
@@ -914,7 +1090,9 @@ window.addEventListener("DOMContentLoaded", () => {
   initAnalyticsCarousels();
   initPlaylistSwipeGestures();
   initSetCardLongPress();
+  initQuestionCardLongPress();
   syncCanonicalModeIcons();
+
   window.addEventListener('resize', () => {
     const bottomNav = document.getElementById('mobileBottomNav');
     if (bottomNav) {
@@ -1027,7 +1205,12 @@ const OVERLAYS = [
     exitModal.style.display = 'none';
   }
 
+  if (closeQuestionQuickActionPill()) {
+    closedSomething = true;
+  }
+
   return closedSomething;
+
 }
 
 function renderViewDOM(viewId) {
