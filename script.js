@@ -2421,7 +2421,114 @@ window.confirmDeletePlaylist = async function() {
 // 7. PRE-FLIGHT MISSION BRIEFING CONTROLLER (SUNDAY CRUCIBLE & SPEEDBUMP INTEGRATED)
 // ==========================================================================
 
+window.toggleBriefingAttemptHistory = function() {
+  const wrap = document.getElementById("briefingAttemptHistoryWrap");
+  const btn = document.getElementById("btnToggleBriefingHistory");
+  if (!wrap) return;
+  const isOpen = wrap.classList.toggle("is-open");
+  if (btn) btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+};
+
+function renderBriefingAttemptHistory(attempts, maxMarks = 20, bestScore = 0) {
+  const wrap = document.getElementById("briefingAttemptHistoryWrap");
+  const listEl = document.getElementById("briefingAttemptHistoryList");
+  const summaryEl = document.getElementById("briefingHistorySummaryLabel");
+  const deltaBadgeEl = document.getElementById("briefingHistoryDeltaBadge");
+  const btn = document.getElementById("btnToggleBriefingHistory");
+  if (!wrap || !listEl) return;
+
+  wrap.classList.remove("is-open");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+
+  if (!Array.isArray(attempts) || attempts.length < 2) {
+    wrap.style.display = "none";
+    listEl.innerHTML = "";
+    return;
+  }
+
+  const sortedDesc = [...attempts].sort((a, b) => new Date(b.attempt_date || 0) - new Date(a.attempt_date || 0));
+  const recent = sortedDesc.slice(0, 5);
+  const todayStr = getLocalDateString();
+  const fmtNum = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+
+  const bestAttempt = sortedDesc.reduce((best, curr) => {
+    if (!best) return curr;
+    const bSc = parseFloat(best.score) || 0;
+    const cSc = parseFloat(curr.score) || 0;
+    if (Math.abs(cSc - bSc) >= 0.01) return cSc > bSc ? curr : best;
+    const bTime = Number(best.time_spent_seconds) || Infinity;
+    const cTime = Number(curr.time_spent_seconds) || Infinity;
+    return cTime < bTime ? curr : best;
+  }, null);
+
+  listEl.innerHTML = recent.map((att, idx) => {
+    const attemptNum = sortedDesc.length - idx;
+    const sc = parseFloat(att.score) || 0;
+    const c = Number(att.total_correct) || 0;
+    const ic = Number(att.total_incorrect) || 0;
+    const attemptedQ = c + ic;
+    const acc = attemptedQ > 0 ? Math.round((c / attemptedQ) * 100) : 0;
+
+    const secs = Math.max(0, Number(att.time_spent_seconds) || 0);
+    const timeStr = secs > 0 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "--";
+
+    const dStr = getAttemptLocalDate(att.attempt_date);
+    const dateLabel = dStr === todayStr
+      ? "Today"
+      : (att.attempt_date ? new Date(att.attempt_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "--");
+
+    const prevAtt = sortedDesc[idx + 1];
+    let deltaHtml = `<span class="bh-delta flat">First</span>`;
+    if (prevAtt) {
+      const diff = Math.round((sc - (parseFloat(prevAtt.score) || 0)) * 100) / 100;
+      if (diff > 0) deltaHtml = `<span class="bh-delta up">+${fmtNum(diff)}</span>`;
+      else if (diff < 0) deltaHtml = `<span class="bh-delta down">${fmtNum(diff)}</span>`;
+      else deltaHtml = `<span class="bh-delta flat">0.0</span>`;
+    }
+
+    const isBest = att === bestAttempt;
+    return `
+      <div class="briefing-history-row ${isBest ? "is-best-attempt" : ""}">
+        <span class="bh-left">
+          <span class="bh-att-num">#${attemptNum}</span>
+          <span>• ${dateLabel}</span>
+          ${isBest ? `<span class="bh-best-pill">BEST</span>` : ""}
+        </span>
+        <span class="bh-right">
+          <span class="bh-score">${fmtNum(sc)}/${maxMarks}</span>
+          <span>• ${acc}%</span>
+          <span>• ${timeStr}</span>
+          ${deltaHtml}
+        </span>
+      </div>
+    `;
+  }).join("");
+
+  const newestSc = parseFloat(recent[0].score) || 0;
+  const oldestShownSc = parseFloat(recent[recent.length - 1].score) || 0;
+  const netTrend = Math.round((newestSc - oldestShownSc) * 100) / 100;
+
+  if (summaryEl) {
+    summaryEl.innerText = `📈 Attempt History (Last ${recent.length})`;
+  }
+  if (deltaBadgeEl) {
+    if (netTrend > 0) {
+      deltaBadgeEl.style.color = "var(--success-dark)";
+      deltaBadgeEl.innerText = `+${fmtNum(netTrend)} trend`;
+    } else if (netTrend < 0) {
+      deltaBadgeEl.style.color = "var(--danger-dark)";
+      deltaBadgeEl.innerText = `${fmtNum(netTrend)} trend`;
+    } else {
+      deltaBadgeEl.style.color = "var(--text-muted)";
+      deltaBadgeEl.innerText = "Steady";
+    }
+  }
+
+  wrap.style.display = "block";
+}
+
 window.openMissionBriefingModal = async function(testId, bypassSundayCheck = false, chunkIndex = 0, topicFilter = "all") {
+
   if (testId === -3) {
     activeMistakeChunkIndex = typeof chunkIndex === 'number' ? chunkIndex : 0;
   } else if (testId === -4 || testId === -5 || testId === -7) {
@@ -2454,6 +2561,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
   const modal = document.getElementById("missionBriefingModal");
   if (!modal) return;
 
+  renderBriefingAttemptHistory(null);
   syncCanonicalModeIcons();
   const shufToggle = document.getElementById("toggleShuffleMode");
   if (shufToggle) shufToggle.checked = isShuffleEnabled;
@@ -2545,8 +2653,9 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     }
     
     document.getElementById("briefingSetTitle").innerText = isSun ? "Weekly Mastery & Retention Crucible" : "Mistakes & Active Retention Booster";
-    document.getElementById("briefingDurationMeta").innerText = `⏱️ ${durationMins}m`;
-    document.getElementById("briefingQuestionsMeta").innerText = `📄 ${qCount} Questions`;
+    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
+    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs`;
+
   } else if (testId === -3) {
     // 🎯 DEDICATED SUBJECT MISTAKE BANK PRE-FLIGHT BRIEFING (DUE QUESTIONS ONLY)
     const telemetry = getSubjectMistakeTelemetry(activeSubject);
@@ -2578,7 +2687,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
 
     statusBadge.className = "briefing-status-tag status-progress";
     statusBadge.innerText = `${qCount} DUE`;
-    document.getElementById("briefingQuestionsMeta").innerText = `📄 ${qCount} Questions (Set ${setNum} of ${totalChunks})`;
+    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs (Set ${setNum} of ${totalChunks})`;
     document.getElementById("briefingScoreMeta").innerText = `4-Stage Spaced Repetition Loop`;
     if (examCard) {
       examCard.style.opacity = "1";
@@ -2589,7 +2698,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     }
 
     document.getElementById("briefingSetTitle").innerText = chunkTitle;
-    document.getElementById("briefingDurationMeta").innerText = `⏱️ ${durationMins}m`;
+    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
   } else if (testId === -4 || testId === -5 || testId === -7) {
     const isTopicScoped = testId === -5;
     const isCrossSubject = testId === -7;
@@ -2621,12 +2730,12 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
 
     statusBadge.className = "briefing-status-tag status-progress";
     statusBadge.innerText = isCrossSubject ? `${pool.length} TOTAL` : `${qCount} STARRED`;
-    document.getElementById("briefingQuestionsMeta").innerText = `📄 ${qCount} Questions (Set ${setNum} of ${totalChunks})`;
+    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs (Set ${setNum} of ${totalChunks})`;
     document.getElementById("briefingScoreMeta").innerText = isCrossSubject
       ? `${new Set(pool.map(s => (s.subject || "General Studies").trim())).size} Subjects • High-Yield Revision`
       : `High-Yield Revision • Zero Vault Conflict`;
     document.getElementById("briefingSetTitle").innerText = chunkTitle;
-    document.getElementById("briefingDurationMeta").innerText = `⏱️ ${durationMins}m`;
+    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
 
     if (totalChunks > 1) {
       const titleGroup = modal.querySelector(".briefing-title-group");
@@ -2661,11 +2770,12 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     }
 
     document.getElementById("briefingSetTitle").innerText = setCat.test_title || "Question Set";
-    document.getElementById("briefingDurationMeta").innerText = `⏱️ ${durationMins}m`;
-    document.getElementById("briefingQuestionsMeta").innerText = `📄 ${qCount} Questions`;
+    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
+    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs`;
     document.getElementById("briefingScoreMeta").innerText = isAtt 
       ? `★ Best: ${bestScore}/${maxMarks} (${Math.round(pct)}%) • ${attempts.length} Att`
       : `★ Best: Untested`;
+    renderBriefingAttemptHistory(attempts, maxMarks, bestScore);
   }
 
   modal.style.setProperty("display", "flex", "important");
@@ -2673,11 +2783,13 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
 };
 
 window.closeMissionBriefingModal = function() {
+  renderBriefingAttemptHistory(null);
   const modal = document.getElementById("missionBriefingModal");
   if (modal) {
     modal.style.setProperty("display", "none", "important");
     modal.style.pointerEvents = "none";
     modal.querySelector(".mission-briefing-sheet")?.classList.remove("theme-mistake-briefing");
+
     
     // 🚀 Restore Exam card for other sets
     const examCard = modal.querySelector(".briefing-mode-card.mode-exam");

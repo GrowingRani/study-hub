@@ -4,8 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Study Hub - Industrial Assessment Portal</title>
-  <link rel="stylesheet" href="style.css?v=4.1">
+  <link rel="stylesheet" href="style.css?v=4.2">
   <link rel="manifest" href="./manifest.json" crossorigin="use-credentials">
+
   <meta name="theme-color" content="#080c14">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -999,9 +1000,9 @@
           </div>
           <h3 class="briefing-title" id="briefingSetTitle">Question Set</h3>
           <div class="briefing-meta-strip">
-            <span id="briefingDurationMeta">⏱️ 15m</span>
+            <span id="briefingDurationMeta"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg> 15m</span>
             <span class="briefing-meta-sep">•</span>
-            <span id="briefingQuestionsMeta">📄 25 Questions</span>
+            <span id="briefingQuestionsMeta"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg> 25 Qs</span>
             <span class="briefing-meta-sep">•</span>
             <span id="briefingScoreMeta">★ Best: --</span>
           </div>
@@ -1009,8 +1010,21 @@
         <button type="button" class="btn-close-sheet" onclick="closeMissionBriefingModal()" title="Close Briefing">✕</button>
       </div>
 
+      <!-- 📈 COLLAPSIBLE ATTEMPT PROGRESSION STRIP (SHOWN WHEN >= 2 ATTEMPTS) -->
+      <div class="briefing-history-wrap" id="briefingAttemptHistoryWrap" style="display: none;">
+        <button type="button" class="briefing-history-toggle" id="btnToggleBriefingHistory" onclick="toggleBriefingAttemptHistory()" aria-expanded="false">
+          <span class="briefing-history-toggle-left" id="briefingHistorySummaryLabel">📈 Attempt Progression</span>
+          <span class="briefing-history-toggle-right">
+            <span id="briefingHistoryDeltaBadge"></span>
+            <svg class="briefing-history-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </span>
+        </button>
+        <div class="briefing-history-list" id="briefingAttemptHistoryList"></div>
+      </div>
+
       <!-- 🔀 PRE-FLIGHT SESSION PREFERENCES / SHUFFLE TOGGLE (DEFAULT ON) -->
       <div class="briefing-pref-bar" id="briefingPrefBar">
+
         <div class="pref-bar-left">
           <span class="pref-icon">🔀</span>
           <div class="pref-text-stack">
@@ -1452,6 +1466,6 @@
       <span id="selectionToastText" class="toast-message">Added to Playlist</span>
     </div>
   </div>
-  <script src="script.js?v=4.1"></script>
+  <script src="script.js?v=4.2"></script>
 </body>
 </html>
