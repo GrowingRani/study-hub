@@ -1233,6 +1233,7 @@ window.switchView = function(viewId, pushHistory = true) {
     } else if (viewId === 'viewLibrary') {
       if (isMobileLibTopicOpen) closeMobileLibTopicStage(false);
       else if (document.getElementById("setsExplorerStage")?.style.display === "block") returnToSubjectHub(false);
+      else if (hubSubjectSearchQuery.trim() !== "") clearHubSubjectSearch();
     }
     return;
   }
@@ -1247,6 +1248,7 @@ window.switchView = function(viewId, pushHistory = true) {
   if (librarySelectionMode && viewId !== 'viewLibrary') {
     librarySelectionMode = false;
     targetPlaylistForSelection = null;
+    hubSubjectSearchQuery = "";
     document.body.classList.remove("staging-active");
     const dock = document.getElementById("libraryFloatingDock");
     if (dock) dock.style.display = "none";
@@ -1257,7 +1259,9 @@ window.switchView = function(viewId, pushHistory = true) {
       toast.classList.remove("show");
       toast.style.display = "none";
     }
+    renderSubjectHubGrid();
   }
+
 
   renderViewDOM(viewId);
 
@@ -1334,7 +1338,7 @@ window.addEventListener("popstate", function(e) {
         document.body.classList.toggle("mobile-playlist-active", shouldShowPlaylist);
         renderRecentHistoryShelf();
         renderHomePlaylists();
-      } else if (e.state.view === 'viewLibrary' && activeSubject) {
+      } else if (e.state.view === 'viewLibrary' && (e.state.subView === "setsExplorer" || e.state.page === "lib-topic") && activeSubject) {
         const hub = document.getElementById("subjectHubStage");
         const exp = document.getElementById("setsExplorerStage");
         if (hub) hub.style.display = "none";
@@ -1362,7 +1366,13 @@ window.addEventListener("popstate", function(e) {
       returnToSubjectHub(true);
       return; 
     }
+    if (hubSubjectSearchQuery.trim() !== "") {
+      clearHubSubjectSearch();
+      history.pushState({ page: "main-tab", view: "viewLibrary", subView: "hub" }, "", "#viewLibrary");
+      return;
+    }
   }
+
 
   if (librarySelectionMode) {
     cancelLibrarySelectionMode();
@@ -4439,6 +4449,8 @@ function updateStagingDockUI() {
 window.enableLibrarySelectionMode = function(pId, pName) { 
   librarySelectionMode = true; 
   targetPlaylistForSelection = { id: pId, name: pName }; 
+  hubSubjectSearchQuery = "";
+  hubSubjectFilter = "all";
   
   document.body.classList.add("staging-active");
 
@@ -5048,6 +5060,7 @@ window.cancelLibrarySelectionMode = async function() {
   const stagedCount = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(targetId)).length;
   librarySelectionMode = false; 
   targetPlaylistForSelection = null; 
+  hubSubjectSearchQuery = "";
 
   const dock = document.getElementById("libraryFloatingDock"); 
   if (dock) dock.style.display = "none"; 
@@ -5061,6 +5074,7 @@ window.cancelLibrarySelectionMode = async function() {
   }
 
   document.body.classList.remove("staging-active");
+  renderSubjectHubGrid();
   switchView('viewDashboard');
   updateBottomNav(document.getElementById('navHomeBtn'));
 
@@ -5075,6 +5089,7 @@ window.cancelLibrarySelectionMode = async function() {
   await renderHomePlaylists();
   autoExpandPlaylistCard(targetName);
 };
+
 
 window.toggleDirectStaging = async function(testId, btnEl = null) {
   if (!librarySelectionMode || !targetPlaylistForSelection || !currentCandidate) return;
@@ -5745,10 +5760,11 @@ window.clearHubSubjectSearch = function() {
   const inp = document.getElementById("hubSubjectSearchInput");
   if (inp) {
     inp.value = "";
-    inp.focus();
+    inp.blur();
   }
   filterHubSubjects("");
 };
+
 
 function getSortedCatalogSubjects() {
   return Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())))
