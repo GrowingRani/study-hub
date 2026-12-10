@@ -831,10 +831,12 @@ function initPlaylistSwipeGestures() {
   document.addEventListener("touchcancel", endGesture, { passive: true });
 }
 
-function initSetCardLongPress() {
+function initGlobalLongPress() {
   let lpTimer = null;
+  let suppressTimer = null;
   let startX = 0, startY = 0;
   let suppressNextClick = false;
+  let activeKind = null; // "question" | "card"
 
   const clearLp = () => {
     if (lpTimer) {
@@ -843,52 +845,119 @@ function initSetCardLongPress() {
     }
   };
 
-  document.addEventListener("touchstart", (e) => {
-    if (e.target.closest("button") || e.target.closest(".swipe-action-backdrop")) return;
+  const releaseSuppress = (delayMs) => {
+    clearLp();
+    if (!suppressNextClick) return;
+    if (suppressTimer) clearTimeout(suppressTimer);
+    suppressTimer = setTimeout(() => {
+      suppressNextClick = false;
+      suppressTimer = null;
+    }, delayMs);
+  };
 
-    let onLongPressAction = null;
-    const tile = e.target.closest(".set-tile[data-test-id]");
-    if (tile) {
-      const tid = tile.getAttribute("data-test-id");
-      if (tid && Number(tid) > 0) {
-        onLongPressAction = () => window.togglePinSet(tid);
-      }
-    } else {
-      const topicRow = e.target.closest(".yt-lib-rail .yt-folder-row[data-topic-enc]");
-      const encoded = topicRow?.getAttribute("data-topic-enc");
-      if (encoded && encoded !== "__vault__" && encoded !== "__starred__" && activeSubject) {
-        const topicName = decodeURIComponent(encoded);
-        onLongPressAction = () => window.togglePinSubtopic(activeSubject, topicName);
+  const handlePressStart = (clientX, clientY, target, isMouse = false) => {
+    if (!target) return;
+    clearLp();
+    activeKind = null;
+
+    // 1. Question Card Long-Press (Touch + Desktop Mouse) -> Note & Flag Quick Pill
+    if (!target.closest("button, input, textarea, select, .sol-personal-note, #questionQuickActionPill")) {
+      const qCard = target.closest(".solution-card");
+      const match = qCard ? /^(read|quiz|review)Card_(\d+)$/.exec(qCard.id || "") : null;
+      if (match) {
+        const mode = match[1];
+        const idx = Number(match[2]);
+        startX = clientX;
+        startY = clientY;
+        activeKind = "question";
+        lpTimer = setTimeout(() => {
+          lpTimer = null;
+          suppressNextClick = true;
+          if (typeof navigator !== "undefined" && navigator.vibrate) {
+            try { navigator.vibrate(3); } catch (err) {}
+          }
+          qCard.classList.add("q-card-lp-pulse");
+          setTimeout(() => qCard.classList.remove("q-card-lp-pulse"), 240);
+          openQuestionQuickActionPill(mode, idx, startX, startY);
+        }, 420);
+        return;
       }
     }
 
-    if (!onLongPressAction) return;
+    // 2. Set Card & Sub-Topic Row Long-Press (Touch Only) -> Pin / Unpin
+    if (isMouse || target.closest("button, .swipe-action-backdrop")) return;
 
-    startX = e.touches[0].clientX;
-    startY = e.touches[0].clientY;
-    clearLp();
+    let pinAction = null;
+    const tile = target.closest(".set-tile[data-test-id]");
+    if (tile) {
+      const tid = tile.getAttribute("data-test-id");
+      if (tid && Number(tid) > 0) pinAction = () => window.togglePinSet(tid);
+    } else {
+      const topicRow = target.closest(".yt-lib-rail .yt-folder-row[data-topic-enc]");
+      const encoded = topicRow?.getAttribute("data-topic-enc");
+      if (encoded && encoded !== "__vault__" && encoded !== "__starred__" && activeSubject) {
+        const topicName = decodeURIComponent(encoded);
+        pinAction = () => window.togglePinSubtopic(activeSubject, topicName);
+      }
+    }
 
+    if (!pinAction) return;
+
+    startX = clientX;
+    startY = clientY;
+    activeKind = "card";
     lpTimer = setTimeout(() => {
       lpTimer = null;
       suppressNextClick = true;
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         try { navigator.vibrate(18); } catch (err) {}
       }
-      onLongPressAction();
-      setTimeout(() => { suppressNextClick = false; }, 450);
+      pinAction();
     }, 460);
+  };
+
+  const dismissPillIfOutside = (e) => {
+    if (!e.target.closest("#questionQuickActionPill")) {
+      closeQuestionQuickActionPill();
+    }
+  };
+
+  document.addEventListener("touchstart", (e) => {
+    dismissPillIfOutside(e);
+    if (e.touches.length !== 1) return clearLp();
+    handlePressStart(e.touches[0].clientX, e.touches[0].clientY, e.target, false);
   }, { passive: true });
 
   document.addEventListener("touchmove", (e) => {
-    if (!lpTimer) return;
-    const dx = Math.abs(e.touches[0].clientX - startX);
-    const dy = Math.abs(e.touches[0].clientY - startY);
-    if (dx > 10 || dy > 10) clearLp();
+    if (!lpTimer || !e.touches.length) return;
+    if (Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10) clearLp();
   }, { passive: true });
 
-  document.addEventListener("touchend", clearLp, { passive: true });
-  document.addEventListener("touchcancel", clearLp, { passive: true });
+  const onTouchEnd = () => releaseSuppress(activeKind === "question" ? 120 : 450);
+  document.addEventListener("touchend", onTouchEnd, { passive: true });
+  document.addEventListener("touchcancel", onTouchEnd, { passive: true });
+
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    dismissPillIfOutside(e);
+    handlePressStart(e.clientX, e.clientY, e.target, true);
+  }, { passive: true });
+
+  document.addEventListener("mousemove", (e) => {
+    if (!lpTimer) return;
+    if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) clearLp();
+  }, { passive: true });
+
+  document.addEventListener("mouseup", () => releaseSuppress(120), { passive: true });
+
+  document.getElementById("practiceContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
+  document.getElementById("solutionsContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
+
   document.addEventListener("click", (e) => {
+    if (e.target.closest("#questionQuickActionPill")) {
+      suppressNextClick = false;
+      return;
+    }
     if (suppressNextClick) {
       e.preventDefault();
       e.stopPropagation();
@@ -896,6 +965,7 @@ function initSetCardLongPress() {
     }
   }, true);
 }
+
 
 // 🪄 LONG-PRESS FLOATING QUICK ACTION PILL (NOTE & FLAG IN READ / QUIZ / SOLUTIONS)
 let _qPillDismissTimer = null;
@@ -985,107 +1055,6 @@ function openQuestionQuickActionPill(mode, idx, clientX, clientY) {
   }, 4500);
 }
 
-function initQuestionCardLongPress() {
-  let lpTimer = null;
-  let startX = 0, startY = 0;
-  let suppressCardClick = false;
-
-  const clearLp = () => {
-    if (lpTimer) {
-      clearTimeout(lpTimer);
-      lpTimer = null;
-    }
-  };
-
-  const releaseSuppressSoon = () => {
-    clearLp();
-    if (suppressCardClick) {
-      setTimeout(() => { suppressCardClick = false; }, 120);
-    }
-  };
-
-  const handlePressStart = (clientX, clientY, target) => {
-    if (!target || target.closest("button, input, textarea, select, .sol-personal-note, #questionQuickActionPill")) return;
-
-    const card = target.closest(".solution-card");
-    if (!card) return;
-
-    const match = /^(read|quiz|review)Card_(\d+)$/.exec(card.id || "");
-    if (!match) return;
-
-    const mode = match[1];
-    const idx = Number(match[2]);
-    startX = clientX;
-    startY = clientY;
-    clearLp();
-
-    lpTimer = setTimeout(() => {
-      lpTimer = null;
-      suppressCardClick = true;
-      if (typeof navigator !== "undefined" && navigator.vibrate) {
-        try { navigator.vibrate(3); } catch (err) {}
-      }
-      card.classList.add("q-card-lp-pulse");
-      setTimeout(() => card.classList.remove("q-card-lp-pulse"), 240);
-      openQuestionQuickActionPill(mode, idx, startX, startY);
-    }, 420);
-  };
-
-  const dismissOnOutside = (e) => {
-    if (!e.target.closest("#questionQuickActionPill")) {
-      closeQuestionQuickActionPill();
-    }
-  };
-
-  document.addEventListener("touchstart", (e) => {
-    dismissOnOutside(e);
-    if (e.touches.length !== 1) {
-      clearLp();
-      return;
-    }
-    handlePressStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
-  }, { passive: true });
-
-  document.addEventListener("touchmove", (e) => {
-    if (!lpTimer || !e.touches.length) return;
-    const dx = Math.abs(e.touches[0].clientX - startX);
-    const dy = Math.abs(e.touches[0].clientY - startY);
-    if (dx > 10 || dy > 10) clearLp();
-  }, { passive: true });
-
-  document.addEventListener("touchend", releaseSuppressSoon, { passive: true });
-  document.addEventListener("touchcancel", releaseSuppressSoon, { passive: true });
-
-  document.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    dismissOnOutside(e);
-    handlePressStart(e.clientX, e.clientY, e.target);
-  }, { passive: true });
-
-  document.addEventListener("mousemove", (e) => {
-    if (!lpTimer) return;
-    if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) clearLp();
-  }, { passive: true });
-
-  document.addEventListener("mouseup", releaseSuppressSoon, { passive: true });
-
-  document.getElementById("practiceContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
-  document.getElementById("solutionsContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
-
-  document.addEventListener("click", (e) => {
-    if (e.target.closest("#questionQuickActionPill")) {
-      suppressCardClick = false;
-      return;
-    }
-    if (suppressCardClick) {
-      e.preventDefault();
-      e.stopPropagation();
-      suppressCardClick = false;
-    }
-  }, true);
-}
-
-
 window.addEventListener("DOMContentLoaded", () => {
 
   document.documentElement.style.overscrollBehaviorY = 'none'; 
@@ -1103,8 +1072,7 @@ window.addEventListener("DOMContentLoaded", () => {
   setupMobileFilterSwipeGestures();
   initAnalyticsCarousels();
   initPlaylistSwipeGestures();
-  initSetCardLongPress();
-  initQuestionCardLongPress();
+  initGlobalLongPress();
   syncCanonicalModeIcons();
 
   window.addEventListener('resize', () => {
@@ -1891,11 +1859,12 @@ function setupAppEvents() {
     if (aErr) aErr.style.display = "none"; 
   });
 
-  fForgot?.addEventListener("submit", async (e) => {
+    fForgot?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = document.getElementById("inputForgotEmail")?.value.trim().toLowerCase();
-    const btn = document.getElementById("btnSendResetLink");
+    const btn = document.getElementById("btnSendForgotOtp") || document.getElementById("btnSendResetLink");
     if (!email) return showAuthNotice("Please enter your registered email.");
+
     if (aErr) aErr.style.display = "none";
     if (btn) { btn.innerText = "Sending..."; btn.disabled = true; }
     try {
@@ -2140,12 +2109,6 @@ window.showAppNoticeModal = function(title, heading, message, icon = '🎯', act
 };
 
 window.closeAppNoticeModal = () => toggleModalDOM("appNoticeModal", false);
-
-window.handleNoticeAction = function() { 
-  closeAppNoticeModal(); 
-  switchView("viewLibrary"); 
-  returnToSubjectHub(true); 
-};
 
 window.openCreatePlaylistModal = function(fromSpecificTest = false) { 
   if (!fromSpecificTest) selectedTestForPlaylist = null;
@@ -3838,7 +3801,7 @@ async function renderHomePlaylists() {
     let tomorrowLoad = 0;
     const tomorrowList = getSystemPlaylist("Tomorrow");
     if (tomorrowList) {
-      userPlaylistItems.filter(pi => pi.playlist_id === tomorrowList.id).forEach(i => {
+      userPlaylistItems.filter(pi => String(pi.playlist_id) === String(tomorrowList.id)).forEach(i => {
         const c = catalogMap.get(String(i.test_id));
         tomorrowLoad += c ? (c.total_questions || 10) : 10;
       });
@@ -4348,7 +4311,7 @@ function updateStagingDockUI() {
   const nameEl = document.getElementById("dockTargetPlaylistName");
   if (nameEl) nameEl.innerText = targetPlaylistForSelection.name;
 
-  const stagedItems = userPlaylistItems.filter(pi => pi.playlist_id === targetPlaylistForSelection.id);
+  const stagedItems = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(targetPlaylistForSelection.id));
   let totalQs = 0;
   stagedItems.forEach(item => {
     const c = catalogMap.get(String(item.test_id));
@@ -4847,13 +4810,18 @@ function buildCatalogSetCardHtml(testId, options = {}) {
     isRollover = false,
     playlistContext = null,
     isStagingQueue = false,
-    isSelectionMode = false
+    isSelectionMode = false,
+    showDomainTag = false
   } = options;
 
   const meta = getSetScoreMeta(testId);
   if (!meta.setCat) return "";
 
   const subj = (meta.setCat.subject || fallbackSubject || "GEN").trim();
+  const topicLabel = (meta.setCat.topic || "").trim();
+  const domainCrumbHtml = showDomainTag
+    ? `<div class="set-domain-crumb" title="${subj}${topicLabel ? " › " + topicLabel : ""}">${subj}${topicLabel ? " › " + topicLabel : ""}</div>`
+    : "";
   const subCode = subj.substring(0, 4).toUpperCase();
 
   if (isSelectionMode) {
@@ -4868,9 +4836,10 @@ function buildCatalogSetCardHtml(testId, options = {}) {
         </div>
         <div class="yt-stage-card-body">
           <div class="set-tile-header">
-            <div class="set-tile-title-group"><div class="set-tile-title">${meta.title}</div></div>
+            <div class="set-tile-title-group">${domainCrumbHtml}<div class="set-tile-title">${meta.title}</div></div>
           </div>
           <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
+
           <button type="button" class="btn-bookmark-stage ${inTarget ? "saved" : ""}" id="btnStage_${testId}" onclick="event.stopPropagation(); toggleDirectStaging(${testId}, this)">
             ${inTarget ? bookmarkFilledSvg : bookmarkOutlineSvg}
             <span class="stage-label">${inTarget ? "Saved to playlist" : "Save to playlist"}</span>
@@ -4896,8 +4865,7 @@ function buildCatalogSetCardHtml(testId, options = {}) {
   }
 
   const starredPl = getSystemPlaylist("Starred Sets");
-  const isStarred = starredPl && userPlaylistItems.some(pi => pi.playlist_id === starredPl.id && String(pi.test_id) === String(testId));
-
+  const isStarred = starredPl && userPlaylistItems.some(pi => String(pi.playlist_id) === String(starredPl.id) && String(pi.test_id) === String(testId));
   const pNameSafe = playlistContext ? playlistContext.name.replace(/'/g, "\\'") : "";
   const threeDotsOnclick = playlistContext
     ? `openThreeDotsMenu(event, ${testId}, '${playlistContext.id}', '${pNameSafe}')`
@@ -4918,8 +4886,10 @@ function buildCatalogSetCardHtml(testId, options = {}) {
         <div class="set-tile-header">
           <div class="set-tile-title-group">
             ${isRoll}
+            ${domainCrumbHtml}
             <div class="set-tile-title">${meta.title}</div>
           </div>
+
           <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
             <button type="button" class="btn-star-set ${isStarred ? "starred" : ""}" data-test-id="${testId}" onclick="toggleStarSet(event, ${testId})" title="${isStarred ? "Unstar set" : "Star set"}">${starIconSvg}</button>
             <button type="button" class="btn-three-dots" onclick="${threeDotsOnclick}" title="Options">${threeDotsSvg}</button>
@@ -4963,7 +4933,7 @@ function renderStageSetCardHtml(item, pName, isStagingQueue = false) {
 window.cancelLibrarySelectionMode = async function() { 
   const targetName = targetPlaylistForSelection?.name || "Playlist";
   const targetId = targetPlaylistForSelection?.id;
-  const stagedCount = userPlaylistItems.filter(pi => pi.playlist_id === targetId).length;
+  const stagedCount = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(targetId)).length;
   librarySelectionMode = false; 
   targetPlaylistForSelection = null; 
 
@@ -5002,8 +4972,8 @@ window.toggleDirectStaging = async function(testId, btnEl = null) {
 
   const inTarget = userPlaylistItems.some(pi => String(pi.playlist_id) === String(pId) && String(pi.test_id) === String(testId));
   const btn = btnEl || document.getElementById(`btnStage_${testId}`);
-  if (inTarget) {
-    userPlaylistItems = userPlaylistItems.filter(pi => !(pi.playlist_id === pId && String(pi.test_id) === String(testId)));
+    if (inTarget) {
+    userPlaylistItems = userPlaylistItems.filter(pi => !(String(pi.playlist_id) === String(pId) && String(pi.test_id) === String(testId)));
     if (btn) {
       btn.classList.remove("saved");
       btn.innerHTML = `${bookmarkOutlineSvg} <span class="stage-label">Save to playlist</span>`;
@@ -5111,7 +5081,7 @@ window.openPlaylistBottomSheet = function(testId) {
   if (!bs || !opts) return;
   let html = "";
   userPlaylists.forEach(p => {
-    const inList = userPlaylistItems.some(pi => pi.playlist_id === p.id && String(pi.test_id) === String(testId));
+    const inList = userPlaylistItems.some(pi => String(pi.playlist_id) === String(p.id) && String(pi.test_id) === String(testId));
     const icon = p.playlist_name === 'Today' ? '🔥' : 
                  (p.playlist_name === 'Tomorrow' ? '⏳' : 
                  (p.playlist_name === 'This Week' ? '📅' : 
@@ -5245,7 +5215,7 @@ function syncPlaylistTelemetryInPlace(pId, wasRemoved, testId = null) {
     const stageSub = document.querySelector(".yt-playlist-stage .yt-stage-sub");
     if (stageSub) stageSub.innerText = `${items.length} Sets • ${totalQs} Questions`;
 
-    const chips = document.querySelectorAll(".yt-playlist-stage .yt-stage-filter-bar .yt-chip");
+    const chips = document.querySelectorAll(".yt-playlist-stage .yt-stage-filter-bar .yt-chip:not(.btn-yt-sort-pill)");
     if (chips.length >= 4) {
       chips[0].innerText = `All (${items.length})`;
       chips[1].innerText = `Unattempted (${unattCnt})`;
@@ -5644,12 +5614,20 @@ window.setHubSubjectFilter = function(filterKey) {
   renderSubjectHubGrid(true);
 };
 
-window.filterHubSubjects = function(rawQuery) {
+let _hubSearchDebounce = null;
+window.filterHubSubjects = function(rawQuery, immediate = false) {
   hubSubjectSearchQuery = String(rawQuery || "");
   const clearBtn = document.getElementById("btnHubSearchClear");
   if (clearBtn) clearBtn.style.display = hubSubjectSearchQuery.trim() ? "inline-flex" : "none";
-  renderSubjectHubGrid(true);
+
+  if (_hubSearchDebounce) clearTimeout(_hubSearchDebounce);
+  if (immediate || !hubSubjectSearchQuery.trim()) {
+    renderSubjectHubGrid(true);
+  } else {
+    _hubSearchDebounce = setTimeout(() => renderSubjectHubGrid(true), 120);
+  }
 };
+
 
 window.clearHubSubjectSearch = function() {
   const inp = document.getElementById("hubSubjectSearchInput");
@@ -6142,7 +6120,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
         <div class="hub-control-top">
           <div class="hub-search-pill">
             ${searchIconSvg}
-            <input type="text" id="hubSubjectSearchInput" class="hub-search-input" placeholder="Search subjects..." value="${hubSubjectSearchQuery.replace(/"/g, "&quot;")}" oninput="filterHubSubjects(this.value)" />
+            <input type="text" id="hubSubjectSearchInput" class="hub-search-input" placeholder="Search subjects, topics, or sets..." value="${hubSubjectSearchQuery.replace(/"/g, "&quot;")}" oninput="filterHubSubjects(this.value)" />
             <button type="button" class="btn-hub-search-clear" id="btnHubSearchClear" style="display:${hubSubjectSearchQuery.trim() ? "inline-flex" : "none"};" onclick="clearHubSubjectSearch()" title="Clear">✕</button>
           </div>
           <button type="button" class="btn-custom-mock-trigger" onclick="openCustomMockModal()" title="Build Multi-Subject Mock Paper"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg><span>Custom Mock</span></button>
@@ -6161,23 +6139,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
     }
   }
 
-  // 3. Filter subjects by active status chip & search query
-  const q = hubSubjectSearchQuery.trim().toLowerCase();
-  const visibleSubjects = enriched.filter(item => {
-    const matchesStatus = hubSubjectFilter === "all" || item.statusKey === hubSubjectFilter;
-    const matchesQuery = !q || item.subName.toLowerCase().includes(q);
-    return matchesStatus && matchesQuery;
-  });
-
-  container.innerHTML = "";
-  container.classList.toggle("is-compact-view", viewMode === "compact");
-
-  if (visibleSubjects.length === 0) {
-    container.innerHTML = `<div style="text-align:center; padding:32px 16px; color:var(--text-muted); font-size:13px; font-weight:600; grid-column:1 / -1;">No subjects match this filter.</div>`;
-    return;
-  }
-
-  visibleSubjects.forEach(({ subName, stats, isPinned, statusKey, sClass, sText }) => {
+  const buildSubjectHubCardEl = ({ subName, stats, isPinned, statusKey, sClass, sText }) => {
     const pinIndicatorHtml = isPinned
       ? `<span class="subject-pin-indicator" title="Pinned to top">${getPinnedRedSvg(13, 1.2)}</span>`
       : '';
@@ -6255,9 +6217,145 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
       }, 35);
     };
 
-    container.appendChild(el);
+    return el;
+  };
+
+  const q = hubSubjectSearchQuery.trim().toLowerCase();
+  const chipsRow = document.getElementById("hubFilterChipsRow");
+  if (chipsRow) chipsRow.style.display = q ? "none" : "flex";
+
+  container.innerHTML = "";
+
+  // 🌐 GLOBAL CROSS-SUBJECT SEARCH MODE (WHEN QUERY IS NON-EMPTY)
+  if (q) {
+    container.classList.remove("is-compact-view");
+    container.classList.add("is-global-search");
+
+    const isMultiWord = q.includes(" ");
+    const matchedSubjects = enriched.filter(item => item.subName.toLowerCase().includes(q));
+
+    const topicMap = new Map();
+    catalogData.forEach(r => {
+      const subName = (r.subject || "General Studies").trim();
+      const topicName = (r.topic || "Core Practice").trim();
+      const key = makeSubtopicPinKey(subName, topicName);
+      if (!topicMap.has(key)) {
+        topicMap.set(key, { subName, topicName, sets: [] });
+      }
+      topicMap.get(key).sets.push(r);
+    });
+
+    const matchedTopics = Array.from(topicMap.values())
+      .filter(t => isMultiWord
+        ? `${t.subName} ${t.topicName}`.toLowerCase().includes(q)
+        : t.topicName.toLowerCase().includes(q)
+      )
+      .sort((a, b) => a.topicName.localeCompare(b.topicName, undefined, { numeric: true, sensitivity: "base" }));
+
+    const allMatchedSets = catalogData
+      .filter(r => isMultiWord
+        ? `${r.subject} ${r.topic} ${r.test_title}`.toLowerCase().includes(q)
+        : (r.test_title || "").toLowerCase().includes(q)
+      )
+      .sort((a, b) => String(a.test_title || "").localeCompare(String(b.test_title || ""), undefined, { numeric: true, sensitivity: "base" }));
+
+    if (!matchedSubjects.length && !matchedTopics.length && !allMatchedSets.length) {
+      const safeQ = hubSubjectSearchQuery.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      container.innerHTML = `<div style="text-align:center; padding:36px 16px; color:var(--text-muted); font-size:13px; font-weight:600;">No subjects, sub-topics, or sets found matching "${safeQ}"</div>`;
+      return;
+    }
+
+    if (matchedSubjects.length > 0) {
+      const sec = document.createElement("section");
+      sec.className = "hub-global-section";
+      sec.innerHTML = `<div class="hub-global-section-head"><span>Matching Subjects (${matchedSubjects.length})</span></div>`;
+      const listWrap = document.createElement("div");
+      listWrap.className = viewMode === "compact" ? "hub-global-compact-list" : "hub-global-subjects-grid";
+      matchedSubjects.forEach(item => listWrap.appendChild(buildSubjectHubCardEl(item)));
+      sec.appendChild(listWrap);
+      container.appendChild(sec);
+    }
+
+    if (matchedTopics.length > 0) {
+      const visibleTopics = matchedTopics.slice(0, 12);
+      const topicsHtml = visibleTopics.map(t => {
+        let masteredCnt = 0;
+        t.sets.forEach(s => { if (getSetScoreMeta(s.test_id).status === "mastered") masteredCnt++; });
+        const pct = t.sets.length > 0 ? Math.round((masteredCnt / t.sets.length) * 100) : 0;
+        const isDone = t.sets.length > 0 && pct >= 100;
+        const subEsc = t.subName.replace(/'/g, "\\'");
+        const topEsc = t.topicName.replace(/'/g, "\\'");
+        return `
+          <div class="yt-folder-row ${isDone ? "theme-topic-done" : "theme-topic"}" onclick="jumpToPinnedSubtopic('${subEsc}', '${topEsc}')">
+            <div class="yt-thumb-stack">
+              <div class="yt-stack-tab-1"></div>
+              <div class="yt-stack-tab-2"></div>
+              <div class="yt-thumb-cover">
+                <span>${isDone ? "🏆" : "📁"}</span>
+                <span class="yt-thumb-badge">${t.sets.length} ${t.sets.length === 1 ? "set" : "sets"}</span>
+              </div>
+            </div>
+            <div class="yt-folder-info">
+              <div class="set-domain-crumb">${t.subName}</div>
+              <div class="yt-folder-name">${t.topicName}</div>
+              <div class="yt-folder-meta">${masteredCnt}/${t.sets.length} Mastered • ${pct}%</div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      const sec = document.createElement("section");
+      sec.className = "hub-global-section";
+      sec.innerHTML = `
+        <div class="hub-global-section-head">
+          <span>Matching Sub-Topics (${matchedTopics.length})</span>
+          ${matchedTopics.length > 12 ? `<span class="hub-global-section-note">Showing top 12</span>` : ""}
+        </div>
+        <div class="hub-global-topics-list">${topicsHtml}</div>
+      `;
+      container.appendChild(sec);
+    }
+
+    if (allMatchedSets.length > 0) {
+      const MAX_SETS = 20;
+      const visibleSets = allMatchedSets.slice(0, MAX_SETS);
+      const setsHtml = visibleSets.map(s => buildCatalogSetCardHtml(s.test_id, {
+        fallbackSubject: s.subject || "GEN",
+        isSelectionMode: librarySelectionMode,
+        showDomainTag: true
+      })).join("");
+
+      const sec = document.createElement("section");
+      sec.className = "hub-global-section";
+      sec.innerHTML = `
+        <div class="hub-global-section-head">
+          <span>Matching Question Sets (${allMatchedSets.length})</span>
+          ${allMatchedSets.length > MAX_SETS ? `<span class="hub-global-section-note">Showing top ${MAX_SETS}</span>` : ""}
+        </div>
+        <div class="yt-stage-grid sets-card-grid">${setsHtml}</div>
+      `;
+      container.appendChild(sec);
+    }
+
+    return;
+  }
+
+  // 📚 DEFAULT SUBJECT HUB VIEW (EMPTY SEARCH)
+  container.classList.remove("is-global-search");
+  container.classList.toggle("is-compact-view", viewMode === "compact");
+
+  const visibleSubjects = enriched.filter(item => {
+    return hubSubjectFilter === "all" || item.statusKey === hubSubjectFilter;
   });
+
+  if (visibleSubjects.length === 0) {
+    container.innerHTML = `<div style="text-align:center; padding:32px 16px; color:var(--text-muted); font-size:13px; font-weight:600; grid-column:1 / -1;">No subjects match this filter.</div>`;
+    return;
+  }
+
+  visibleSubjects.forEach(item => container.appendChild(buildSubjectHubCardEl(item)));
 }
+
 
 window.toggleMastheadSearch = function(isOpen) {
   const def = document.getElementById("mastheadDefaultBar"), bar = document.getElementById("mastheadSearchBar"), inp = document.getElementById("topicSearchInput");
@@ -7090,7 +7188,7 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
     if (optBox) optBox.innerHTML = "";
     if (rEl) rEl.innerText = currentCandidate?.roll_number || "---";
   } else {
-    currentPracticeContext = { type: "starred_bank", isTopicScoped };
+    currentPracticeContext = { type: "starred_bank", isTopicScoped, isCrossSubject };
     switchView("viewPractice", true);
     document.getElementById("readFixedFilterBar")?.classList.remove("show-dock");
 
@@ -9243,11 +9341,15 @@ function renderQuizUI() {
         : ""}
     `;
 
-    if (existingBanner) {
-      existingBanner.querySelectorAll(".quiz-chip-btn[data-filter]").forEach(btn => {
-        btn.classList.toggle("active", btn.getAttribute("data-filter") === localQuizState.filter);
-      });
+        if (existingBanner) {
+      const strip = existingBanner.querySelector(".quiz-filter-strip");
+      if (strip) {
+        const prevLeft = strip.scrollLeft;
+        strip.innerHTML = filterStripHtml;
+        strip.scrollLeft = prevLeft;
+      }
     } else {
+
       const banner = document.createElement("div");
       banner.className = "quiz-score-banner";
       banner.innerHTML = `
@@ -10265,7 +10367,7 @@ function executeExamLaunchFromPractice() {
   } else if (currentPracticeContext.type === 'mistake_bank') {
     launchSubjectMistakeMode('exam');
   } else if (currentPracticeContext.type === 'starred_bank') {
-    launchStarredBankMode('exam', Boolean(currentPracticeContext.isTopicScoped));
+    launchStarredBankMode('exam', Boolean(currentPracticeContext.isTopicScoped), Boolean(currentPracticeContext.isCrossSubject));
   }
 }
 
@@ -10827,13 +10929,35 @@ window.removeQuestionFlag = async function(questionId) {
   }
 };
 
+function copyTextToClipboardSafe(text, successMsg) {
+  const str = String(text || "");
+  if (!str) return;
+  const fallbackCopy = () => {
+    const ta = document.createElement("textarea");
+    ta.value = str;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed; top:-9999px; left:-9999px; opacity:0;";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) {}
+    ta.remove();
+    showSelectionToast(successMsg);
+  };
+
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(str)
+      .then(() => showSelectionToast(successMsg))
+      .catch(() => fallbackCopy());
+  } else {
+    fallbackCopy();
+  }
+}
+
 window.copyFlaggedGpsText = function(questionId) {
   const item = (userFlaggedQuestions || []).find(f => String(f.question_id) === String(questionId));
   if (!item) return;
   const cleanSearchText = String(item.question_preview || "").replace(/\.\.\.$/, "").trim();
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(cleanSearchText).then(() => showSelectionToast("📋 Copied question text for Ctrl+F"));
-  }
+  copyTextToClipboardSafe(cleanSearchText, "📋 Question text copied");
 };
 
 window.copyAllFlaggedQueue = function() {
@@ -10841,10 +10965,9 @@ window.copyAllFlaggedQueue = function() {
   const lines = userFlaggedQuestions.map((item, i) =>
     `${i + 1}. ${item.subject} > ${item.topic} > ${item.test_title} (Q.${item.question_number}) | ${item.reason}${item.note ? " (" + item.note + ")" : ""} | ${item.question_preview}`
   ).join("\n");
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(lines).then(() => showSelectionToast(`📋 Copied all ${userFlaggedQuestions.length} flagged items`));
-  }
+  copyTextToClipboardSafe(lines, `📋 Copied all ${userFlaggedQuestions.length} flagged items`);
 };
+
 
 window.verifyFlaggedQuestion = async function(questionId) {
   const item = (userFlaggedQuestions || []).find(f => String(f.question_id) === String(questionId));
