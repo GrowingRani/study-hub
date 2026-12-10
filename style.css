@@ -1214,9 +1214,25 @@ body.dark-theme .fc-badge-key { background: rgba(255, 255, 255, 0.12); }
 .sol-personal-note.fc-note-strip .sol-note-text { font-size: 12px; }
 
 .note-sheet-body { padding: 12px 16px 18px 16px; display: flex; flex-direction: column; gap: 10px; max-height: 75dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-.note-textarea { width: 100%; min-height: 92px; max-height: 180px; padding: 10px 12px; border-radius: 9px; border: 1.5px solid var(--border-color); background: var(--bg-surface-elevated); color: var(--text-main); font-size: 13px; font-weight: 600; font-family: var(--font-family); line-height: 1.5; resize: vertical; outline: none; transition: border-color 0.18s ease, background-color 0.18s ease; }
+.note-editor-wrap { position: relative; width: 100%; }
+.note-textarea { width: 100%; min-height: 104px; max-height: 190px; padding: 10px 12px 42px 12px; border-radius: 9px; border: 1.5px solid var(--border-color); background: var(--bg-surface-elevated); color: var(--text-main); font-size: 13px; font-weight: 600; font-family: var(--font-family); line-height: 1.5; resize: vertical; outline: none; transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease; }
 .note-textarea:focus { border-color: var(--tcs-blue-accent); background: var(--bg-panel); box-shadow: 0 0 0 3px var(--tcs-blue-bg-subtle); }
+.note-textarea.is-listening { border-color: var(--tcs-blue-accent); background: var(--bg-panel); box-shadow: 0 0 0 3px var(--tcs-blue-bg-subtle); }
+.note-voice-dock { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 5px; z-index: 2; }
+.btn-note-voice-lang { height: 26px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-color); background: var(--bg-panel); color: var(--text-secondary); font-family: var(--font-mono); font-size: 10px; font-weight: 800; letter-spacing: 0.3px; cursor: pointer; transition: all 0.15s ease; }
+.btn-note-voice-lang:hover { border-color: var(--tcs-blue-accent); color: var(--tcs-blue-accent); }
+.btn-note-mic { height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--tcs-blue-border-subtle); background: var(--tcs-blue-bg-subtle); color: var(--tcs-blue-accent); font-family: var(--font-family); font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; transition: all 0.18s ease; -webkit-tap-highlight-color: transparent; }
+.btn-note-mic:hover { background: var(--tcs-blue-accent); color: #ffffff; }
+.btn-note-mic.is-recording { background: var(--danger-dark); border-color: var(--danger-dark); color: #ffffff; box-shadow: 0 0 0 3px var(--danger-bg-subtle); }
+.voice-wave-bars { display: inline-flex; align-items: center; gap: 2px; height: 12px; }
+.voice-wave-bars span { width: 2.5px; height: 5px; border-radius: 2px; background: currentColor; animation: voiceWavePulse 0.75s ease-in-out infinite; }
+.voice-wave-bars span:nth-child(2) { animation-delay: 0.15s; height: 10px; }
+.voice-wave-bars span:nth-child(3) { animation-delay: 0.3s; height: 7px; }
+@keyframes voiceWavePulse { 0%, 100% { transform: scaleY(0.45); } 50% { transform: scaleY(1.15); } }
+.note-interim-strip { display: none; font-size: 11px; font-weight: 600; font-style: italic; color: var(--tcs-blue-accent); background: var(--tcs-blue-bg-subtle); border: 1px dashed var(--tcs-blue-border-subtle); border-radius: 7px; padding: 5px 10px; line-height: 1.35; }
+.note-interim-strip.active { display: block; }
 .note-char-row { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; font-weight: 700; color: var(--text-muted); font-family: var(--font-mono); }
+
 
 /* 🚩 Flag Bottom Sheet & Note Input */
 .flag-sheet-body { padding: 12px 16px 18px 16px; display: flex; flex-direction: column; gap: 10px; max-height: 72vh; overflow-y: auto; }

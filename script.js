@@ -10654,6 +10654,173 @@ function syncQuestionNoteVisuals(qId, noteText) {
   }
 }
 
+// 🎙️ MODULAR VOICE-TO-NOTE ENGINE (Option 2 Native Live STT + Option 1 AI Plug-in Ready)
+const noteVoiceEngine = {
+  provider: "native", // Future Option 1 hook: "gemini-edge"
+  recognition: null,
+  isRecording: false,
+  lang: appStorage.get("note_voice_lang", "en-IN"),
+  maxLen: 360,
+  _autoStopTimer: null,
+
+  isSupported() {
+    return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  },
+
+  toggleLang() {
+    this.lang = this.lang === "en-IN" ? "hi-IN" : "en-IN";
+    appStorage.set("note_voice_lang", this.lang);
+    const langBtn = document.getElementById("btnNoteVoiceLang");
+    if (langBtn) langBtn.innerText = this.lang === "hi-IN" ? "HI" : "EN-IN";
+    if (this.isRecording) {
+      this.stop(true);
+      setTimeout(() => this.start(), 120);
+    }
+  },
+
+  toggle() {
+    if (this.isRecording) this.stop();
+    else this.start();
+  },
+
+  start() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      return showSelectionToast("Voice input not supported in this browser");
+    }
+    if (this.isRecording) return;
+
+    const ta = document.getElementById("inputQuestionNoteText");
+    if (ta && window.innerWidth <= 768) ta.blur(); // Keep soft keyboard dismissed on mobile
+
+    const rec = new SpeechRec();
+    rec.lang = this.lang;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = () => {
+      this.isRecording = true;
+      this.syncUI("");
+      clearTimeout(this._autoStopTimer);
+      this._autoStopTimer = setTimeout(() => {
+        if (this.isRecording) {
+          this.stop();
+          showSelectionToast("🎙️ Voice capture paused (45s limit)");
+        }
+      }, 45000);
+    };
+
+    rec.onresult = (event) => {
+      let finalChunk = "";
+      let interimChunk = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) finalChunk += transcript;
+        else interimChunk += transcript;
+      }
+      if (finalChunk.trim()) this.insertTranscript(finalChunk);
+      this.syncUI(interimChunk.trim());
+    };
+
+    rec.onerror = (event) => {
+      if (event.error === "no-speech") return; // Ignore brief thinking pauses
+      this.isRecording = false;
+      this.syncUI("");
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        showSelectionToast("⚠️ Microphone permission denied");
+      }
+    };
+
+    rec.onend = () => {
+      if (this.isRecording) {
+        try { rec.start(); } catch (e) { this.isRecording = false; this.syncUI(""); }
+      } else {
+        this.syncUI("");
+      }
+    };
+
+    this.recognition = rec;
+    try {
+      rec.start();
+    } catch (e) {
+      this.isRecording = false;
+      this.syncUI("");
+    }
+  },
+
+  stop(silent = false) {
+    this.isRecording = false;
+    clearTimeout(this._autoStopTimer);
+    if (this.recognition) {
+      try { this.recognition.stop(); } catch (e) {}
+      this.recognition = null;
+    }
+    if (!silent) this.syncUI("");
+  },
+
+  insertTranscript(rawSpoken) {
+    const ta = document.getElementById("inputQuestionNoteText");
+    const counter = document.getElementById("noteCharCounter");
+    if (!ta) return;
+
+    const clean = String(rawSpoken || "").replace(/\s+/g, " ").trim();
+    if (!clean) return;
+
+    const start = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+    const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : ta.value.length;
+    const before = ta.value.slice(0, start);
+    const after = ta.value.slice(end);
+
+    const needsLeadingSpace = before.length > 0 && !/[\s(\n]$/.test(before);
+    const shouldCap = before.trim().length === 0 || /[.!?\n]\s*$/.test(before);
+    const formatted = shouldCap ? clean.charAt(0).toUpperCase() + clean.slice(1) : clean;
+    const insertion = (needsLeadingSpace ? " " : "") + formatted;
+
+    const remainingSpace = Math.max(0, this.maxLen - (before.length + after.length));
+    if (remainingSpace === 0) return;
+
+    const clipped = insertion.slice(0, remainingSpace);
+    ta.value = before + clipped + after;
+    const nextPos = before.length + clipped.length;
+    try { ta.setSelectionRange(nextPos, nextPos); } catch (e) {}
+    if (counter) counter.innerText = `${ta.value.length} / ${this.maxLen}`;
+  },
+
+  // Future Option 1 Hook: Plug Gemini Flash Edge Function here without changing UI
+  async enhanceWithAI(rawText) {
+    return rawText;
+  },
+
+  syncUI(interimText = "") {
+    const micBtn = document.getElementById("btnNoteVoiceMic");
+    const ta = document.getElementById("inputQuestionNoteText");
+    const interimEl = document.getElementById("noteInterimStrip");
+    const micIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>`;
+
+    if (micBtn) {
+      micBtn.classList.toggle("is-recording", this.isRecording);
+      micBtn.title = this.isRecording ? "Stop Dictation" : "Speak Note (Voice-to-Text)";
+      micBtn.innerHTML = this.isRecording
+        ? `<span class="voice-wave-bars"><span></span><span></span><span></span></span><span>Listening</span>`
+        : `${micIconSvg}<span>Speak</span>`;
+    }
+    if (ta) ta.classList.toggle("is-listening", this.isRecording);
+    if (interimEl) {
+      if (this.isRecording && interimText) {
+        interimEl.textContent = `🎙️ ${interimText}...`;
+        interimEl.classList.add("active");
+      } else {
+        interimEl.textContent = "";
+        interimEl.classList.remove("active");
+      }
+    }
+  }
+};
+
+window.toggleNoteVoiceDictation = () => noteVoiceEngine.toggle();
+window.toggleNoteVoiceLanguage = () => noteVoiceEngine.toggleLang();
+
 window.openQuestionNoteSheet = function(mode, idx) {
   let q = null;
   if (mode === "flashcards") q = flashcardDeck[idx];
@@ -10662,6 +10829,7 @@ window.openQuestionNoteSheet = function(mode, idx) {
 
   if (!q || !q.id) return;
 
+  noteVoiceEngine.stop(true);
   const qIdStr = String(q.id);
   const existingNote = getQuestionNote(qIdStr);
   const rawText = getLocalizedText(q.content).replace(/\s+/g, " ").trim();
@@ -10671,6 +10839,15 @@ window.openQuestionNoteSheet = function(mode, idx) {
 
   const { overlay, sheet } = openBottomSheetDrawer("questionNoteBottomSheetOverlay", "questionNoteBottomSheet", closeQuestionNoteSheet);
   const MAX_LEN = 360;
+  noteVoiceEngine.maxLen = MAX_LEN;
+
+  const micIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>`;
+  const voiceDockHtml = noteVoiceEngine.isSupported()
+    ? `<div class="note-voice-dock">
+         <button type="button" id="btnNoteVoiceLang" class="btn-note-voice-lang" onclick="toggleNoteVoiceLanguage()" title="Switch Dictation Language">${noteVoiceEngine.lang === "hi-IN" ? "HI" : "EN-IN"}</button>
+         <button type="button" id="btnNoteVoiceMic" class="btn-note-mic" onclick="toggleNoteVoiceDictation()" title="Speak Note (Voice-to-Text)">${micIconSvg}<span>Speak</span></button>
+       </div>`
+    : "";
 
   sheet.innerHTML = `
     <div class="bottom-sheet-drag-handle" onclick="closeQuestionNoteSheet()"></div>
@@ -10683,9 +10860,13 @@ window.openQuestionNoteSheet = function(mode, idx) {
     </div>
     <div class="note-sheet-body">
       <div class="flag-gps-preview" title="${escapeHtmlText(snippet)}">Q.${q.qNum}: ${escapeHtmlText(snippet)}</div>
-      <textarea id="inputQuestionNoteText" class="note-textarea" maxlength="${MAX_LEN}" placeholder="Jot down a shortcut, mnemonic, formula, or trap reminder...">${escapeHtmlText(existingNote)}</textarea>
+      <div class="note-editor-wrap">
+        <textarea id="inputQuestionNoteText" class="note-textarea" maxlength="${MAX_LEN}" placeholder="Type or tap Speak to dictate a shortcut, mnemonic, formula...">${escapeHtmlText(existingNote)}</textarea>
+        ${voiceDockHtml}
+      </div>
+      <div id="noteInterimStrip" class="note-interim-strip"></div>
       <div class="note-char-row">
-        <span>Ctrl + Enter to save</span>
+        <span>${noteVoiceEngine.isSupported() ? "Tap Speak to dictate • Ctrl+Enter to save" : "Ctrl + Enter to save"}</span>
         <span id="noteCharCounter">${existingNote.length} / ${MAX_LEN}</span>
       </div>
       <div class="flag-sheet-actions">
@@ -10709,22 +10890,27 @@ window.openQuestionNoteSheet = function(mode, idx) {
         submitQuestionNote();
       }
     });
-    setTimeout(() => {
-      ta.focus();
-      ta.setSelectionRange(ta.value.length, ta.value.length);
-    }, 120);
+    if (window.innerWidth > 768) {
+      setTimeout(() => {
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+      }, 120);
+    }
   }
 };
 
 window.closeQuestionNoteSheet = function() {
+  noteVoiceEngine.stop(true);
   closeBottomSheetDrawer("questionNoteBottomSheetOverlay", "questionNoteBottomSheet");
   activeNoteTarget = null;
 };
 
 window.submitQuestionNote = async function() {
+  noteVoiceEngine.stop(true);
   if (!activeNoteTarget) return;
   const qIdStr = activeNoteTarget.question_id;
   const noteVal = (document.getElementById("inputQuestionNoteText")?.value || "").trim();
+
 
   if (!noteVal) {
     return deleteQuestionNote(qIdStr);
