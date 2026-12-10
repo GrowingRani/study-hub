@@ -1950,7 +1950,7 @@ body.dark-theme .skeleton-shimmer::after { background: linear-gradient(90deg, tr
 /* ==========================================================================
    LONG-PRESS FLOATING QUICK ACTION PILL (NOTE & FLAG)
    ========================================================================== */
-.solution-card.q-card-lp-pulse { transform: scale(0.988); border-color: var(--tcs-blue-accent) !important; transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease !important; }
+.solution-card.q-card-lp-pulse { transform: scale(0.994); background: var(--bg-surface-elevated); -webkit-touch-callout: none; transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.16s ease !important; }
 .q-quick-action-pill { position: fixed; z-index: 3450; display: none; align-items: center; gap: 4px; padding: 5px; border-radius: 999px; background: var(--bg-glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1.5px solid var(--border-hover); box-shadow: 0 12px 30px rgba(15, 23, 42, 0.24), 0 2px 8px rgba(15, 23, 42, 0.08); transform: translate(-50%, 6px) scale(0.9); opacity: 0; pointer-events: none; transition: opacity 0.16s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
 body.dark-theme .q-quick-action-pill { border-color: rgba(56, 189, 248, 0.34); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04); }
 .q-quick-action-pill.show { opacity: 1; transform: translate(-50%, 0) scale(1); pointer-events: auto; }

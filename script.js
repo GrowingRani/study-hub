@@ -872,7 +872,7 @@ function initSetCardLongPress() {
       lpTimer = null;
       suppressNextClick = true;
       if (typeof navigator !== "undefined" && navigator.vibrate) {
-        try { navigator.vibrate(18); } catch (err) {}
+        try { navigator.vibrate(6); } catch (err) {}
       }
       onLongPressAction();
       setTimeout(() => { suppressNextClick = false; }, 450);
@@ -916,7 +916,11 @@ window.closeQuestionQuickActionPill = function() {
   return wasOpen;
 };
 
-window.triggerQuickPillAction = function(actionType, mode, idx) {
+window.triggerQuickPillAction = function(actionType, mode, idx, event) {
+  if (event) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
   closeQuestionQuickActionPill();
   if (actionType === "note") {
     openQuestionNoteSheet(mode, idx);
@@ -941,18 +945,19 @@ function openQuestionQuickActionPill(mode, idx, clientX, clientY) {
   }
 
   pill.innerHTML = `
-    <button type="button" class="q-pill-btn ${hasNote ? "is-note-active" : ""}" onclick="triggerQuickPillAction('note', '${mode}', ${idx})">
+    <button type="button" class="q-pill-btn ${hasNote ? "is-note-active" : ""}" onclick="triggerQuickPillAction('note', '${mode}', ${idx}, event)">
       ${noteIconSvg}
       <span>${hasNote ? "Edit Note" : "Add Note"}</span>
     </button>
     <span class="q-pill-divider"></span>
-    <button type="button" class="q-pill-btn ${isFlagged ? "is-flag-active" : ""}" onclick="triggerQuickPillAction('flag', '${mode}', ${idx})">
+    <button type="button" class="q-pill-btn ${isFlagged ? "is-flag-active" : ""}" onclick="triggerQuickPillAction('flag', '${mode}', ${idx}, event)">
       ${flagIconSvg}
       <span>${isFlagged ? "Flagged" : "Flag"}</span>
     </button>
   `;
 
   pill.classList.remove("show");
+  pill.style.pointerEvents = "";
   pill.style.display = "inline-flex";
   pill.style.left = "0px";
   pill.style.top = "0px";
@@ -970,6 +975,7 @@ function openQuestionQuickActionPill(mode, idx, clientX, clientY) {
   pill.style.top = `${safeY}px`;
 
   requestAnimationFrame(() => {
+    pill.style.pointerEvents = "auto";
     pill.classList.add("show");
   });
 
@@ -982,12 +988,19 @@ function openQuestionQuickActionPill(mode, idx, clientX, clientY) {
 function initQuestionCardLongPress() {
   let lpTimer = null;
   let startX = 0, startY = 0;
-  let suppressNextClick = false;
+  let suppressCardClick = false;
 
   const clearLp = () => {
     if (lpTimer) {
       clearTimeout(lpTimer);
       lpTimer = null;
+    }
+  };
+
+  const releaseSuppressSoon = () => {
+    clearLp();
+    if (suppressCardClick) {
+      setTimeout(() => { suppressCardClick = false; }, 120);
     }
   };
 
@@ -1008,18 +1021,16 @@ function initQuestionCardLongPress() {
 
     lpTimer = setTimeout(() => {
       lpTimer = null;
-      suppressNextClick = true;
+      suppressCardClick = true;
       if (typeof navigator !== "undefined" && navigator.vibrate) {
         try { navigator.vibrate(18); } catch (err) {}
       }
       card.classList.add("q-card-lp-pulse");
       setTimeout(() => card.classList.remove("q-card-lp-pulse"), 240);
       openQuestionQuickActionPill(mode, idx, startX, startY);
-      setTimeout(() => { suppressNextClick = false; }, 450);
     }, 420);
   };
 
-  // Dismiss pill when tapping outside
   const dismissOnOutside = (e) => {
     if (!e.target.closest("#questionQuickActionPill")) {
       closeQuestionQuickActionPill();
@@ -1042,10 +1053,9 @@ function initQuestionCardLongPress() {
     if (dx > 10 || dy > 10) clearLp();
   }, { passive: true });
 
-  document.addEventListener("touchend", clearLp, { passive: true });
-  document.addEventListener("touchcancel", clearLp, { passive: true });
+  document.addEventListener("touchend", releaseSuppressSoon, { passive: true });
+  document.addEventListener("touchcancel", releaseSuppressSoon, { passive: true });
 
-  // Desktop / Trackpad Mouse Long-Press Support
   document.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
     dismissOnOutside(e);
@@ -1057,20 +1067,24 @@ function initQuestionCardLongPress() {
     if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) clearLp();
   }, { passive: true });
 
-  document.addEventListener("mouseup", clearLp, { passive: true });
+  document.addEventListener("mouseup", releaseSuppressSoon, { passive: true });
 
-  // Auto-dismiss on scroll inside Practice or Solutions
   document.getElementById("practiceContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
   document.getElementById("solutionsContainer")?.addEventListener("scroll", closeQuestionQuickActionPill, { passive: true });
 
   document.addEventListener("click", (e) => {
-    if (suppressNextClick) {
+    if (e.target.closest("#questionQuickActionPill")) {
+      suppressCardClick = false;
+      return;
+    }
+    if (suppressCardClick) {
       e.preventDefault();
       e.stopPropagation();
-      suppressNextClick = false;
+      suppressCardClick = false;
     }
   }, true);
 }
+
 
 window.addEventListener("DOMContentLoaded", () => {
 
