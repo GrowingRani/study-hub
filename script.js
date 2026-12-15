@@ -13,12 +13,18 @@ function isOptionMatching(optId, answerKey) {
   const o = String(optId).trim().toUpperCase();
   const a = String(answerKey).trim().toUpperCase();
   if (o === a) return true;
-  if ((o === 'A' && a === '1') || (o === '1' && a === 'A')) return true;
-  if ((o === 'B' && a === '2') || (o === '2' && a === 'B')) return true;
-  if ((o === 'C' && a === '3') || (o === '3' && a === 'C')) return true;
-  if ((o === 'D' && a === '4') || (o === '4' && a === 'D')) return true;
-  return false;
+
+  const toOptionIndex = (val) => {
+    if (/^[A-Z]$/.test(val)) return val.charCodeAt(0) - 64; // A=1 ... E=5 ... Z=26
+    if (/^\d+$/.test(val)) return Number(val);
+    return null;
+  };
+
+  const idxO = toOptionIndex(o);
+  const idxA = toOptionIndex(a);
+  return idxO !== null && idxA !== null && idxO === idxA;
 }
+
 
 function getNormalizedCorrectAnswerId(rawAnswer, optionsArray) {
   if (!optionsArray || !Array.isArray(optionsArray)) return String(rawAnswer || "");
