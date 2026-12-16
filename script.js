@@ -5909,7 +5909,7 @@ function renderCustomMockModalBody() {
       totalTargetQs += effectiveQs;
     }
 
-    const countOptions = [10, 15, 20, 25, 30].map(val =>
+    const countOptions = [10, 15, 20, 25, 30, 40, 50].map(val =>
       `<option value="${val}" ${chosenCount === val ? "selected" : ""}>${val} Qs</option>`
     ).join("");
 
@@ -5930,8 +5930,8 @@ function renderCustomMockModalBody() {
   }).join("");
 
   const durationMins = Math.max(5, Math.ceil(totalTargetQs * 0.6));
-  const minRequiredQs = customMockConfig.poolFilter === "starred" ? 4 : 10;
-  const canLaunch = selectedSubCount >= 2 && totalTargetQs >= minRequiredQs;
+  const minRequiredQs = customMockConfig.poolFilter === "starred" ? 4 : 5;
+  const canLaunch = selectedSubCount >= 1 && totalTargetQs >= minRequiredQs;
 
   let sheet = modal.querySelector(".custom-mock-sheet");
   if (!sheet) {
@@ -5941,13 +5941,17 @@ function renderCustomMockModalBody() {
 
   const prevScrollTop = sheet.querySelector(".custom-mock-subjects-list")?.scrollTop || 0;
   const mockLayersSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`;
+  const subLabel = selectedSubCount === 1 ? "Subject" : "Subjects";
+  const footerHint = selectedSubCount === 0
+    ? "Select 1+ subject"
+    : (selectedSubCount === 1 ? "All-topics sectional mix" : "Multi-subject full paper");
 
   sheet.innerHTML = `
     <div class="bottom-sheet-drag-handle hide-on-desktop" onclick="closeCustomMockModal()"></div>
     <div class="custom-mock-header">
       <div class="bottom-sheet-title-group">
-        <span class="bottom-sheet-badge">FULL-PAPER SIMULATOR</span>
-        <h4 class="bottom-sheet-title" style="display:flex; align-items:center; gap:7px;">${mockLayersSvg}<span>Custom Multi-Subject Mock</span></h4>
+        <span class="bottom-sheet-badge">SECTIONAL & FULL-PAPER SIMULATOR</span>
+        <h4 class="bottom-sheet-title" style="display:flex; align-items:center; gap:7px;">${mockLayersSvg}<span>Custom Mock Builder</span></h4>
       </div>
       <button type="button" class="btn-close-sheet" onclick="closeCustomMockModal()">✕</button>
     </div>
@@ -5972,8 +5976,8 @@ function renderCustomMockModalBody() {
     <div class="custom-mock-subjects-list">${rowsHtml}</div>
     <div class="custom-mock-footer">
       <div class="custom-mock-summary-stack">
-        <span class="custom-mock-total-val">${selectedSubCount} Subjects • ${totalTargetQs} Qs</span>
-        <span class="custom-mock-total-sub">⏱️ ${durationMins}m Duration • Select at least 2 subjects</span>
+        <span class="custom-mock-total-val">${selectedSubCount} ${subLabel} • ${totalTargetQs} Qs</span>
+        <span class="custom-mock-total-sub">⏱️ ${durationMins}m Duration • ${footerHint}</span>
       </div>
       <button type="button" class="btn-primary" id="btnLaunchCustomMock" ${!canLaunch ? "disabled style='opacity:0.5; cursor:not-allowed;'" : ""} onclick="launchCustomMultiSubjectMock()">
         Launch Mock ➔
@@ -5985,6 +5989,32 @@ function renderCustomMockModalBody() {
   if (updatedListEl && prevScrollTop > 0) {
     updatedListEl.scrollTop = prevScrollTop;
   }
+}
+
+// 🔀 TOPIC-BALANCED ROUND-ROBIN PICKER (ENSURES WIDE TOPIC COVERAGE)
+function pickBalancedByTopic(items, limit, getTopicFn) {
+  if (!Array.isArray(items) || items.length <= limit) return shuffleArray(items || []);
+  const buckets = new Map();
+  items.forEach(item => {
+    const key = String(getTopicFn(item) || "General").trim().toLowerCase();
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(item);
+  });
+  const topicQueues = shuffleArray(Array.from(buckets.values()).map(arr => shuffleArray(arr)));
+  const picked = [];
+  let round = 0;
+  while (picked.length < limit) {
+    let addedInRound = false;
+    for (let i = 0; i < topicQueues.length && picked.length < limit; i++) {
+      if (round < topicQueues[i].length) {
+        picked.push(topicQueues[i][round]);
+        addedInRound = true;
+      }
+    }
+    if (!addedInRound) break;
+    round++;
+  }
+  return shuffleArray(picked);
 }
 
 window.launchCustomMultiSubjectMock = async function() {
@@ -6009,13 +6039,13 @@ window.launchCustomMultiSubjectMock = async function() {
         const targetCount = customMockConfig.selectedSubjects[subName] || 25;
         const poolStats = getCustomMockPoolStats(subName, "starred");
         if (!poolStats.starredItems?.length) return;
-        const picked = shuffleArray(poolStats.starredItems).slice(0, targetCount);
+        const picked = pickBalancedByTopic(poolStats.starredItems, targetCount, m => m.topic);
         starredPlan.push({ subName, picked });
         allPickedMeta.push(...picked);
       });
 
-      if (starredPlan.length < 2) {
-        throw new Error("Please select at least 2 subjects with starred questions.");
+      if (starredPlan.length < 1) {
+        throw new Error("Please select at least 1 subject with starred questions.");
       }
 
       await hydrateStarredQuestionIds(allPickedMeta.map(m => m.question_id));
@@ -6054,9 +6084,12 @@ window.launchCustomMultiSubjectMock = async function() {
       });
 
       if (compiledQuestions.length < 4) {
-        throw new Error("Not enough valid starred questions found across selected subjects.");
+        throw new Error("Not enough valid starred questions found for this selection.");
       }
     } else {
+      const activeSelectedCount = subjects.filter(s => Boolean(customMockConfig.selectedSubjects[s])).length;
+      const isSingleSubject = activeSelectedCount === 1;
+      const maxSetsPerSubject = isSingleSubject ? 12 : Math.max(4, Math.floor(24 / Math.max(1, activeSelectedCount)));
       const plan = [];
       const pickedTestMetaMap = new Map();
 
@@ -6066,20 +6099,45 @@ window.launchCustomMultiSubjectMock = async function() {
         const poolStats = getCustomMockPoolStats(subName, customMockConfig.poolFilter);
         if (!poolStats.matchingSets.length) return;
 
-        const shuffledSets = shuffleArray(poolStats.matchingSets);
+        // Round-robin across topics so single-subject & multi-subject mocks cover diverse chapters
+        const topicBuckets = new Map();
+        poolStats.matchingSets.forEach(s => {
+          const tKey = (s.topic || "Core Practice").trim().toLowerCase();
+          if (!topicBuckets.has(tKey)) topicBuckets.set(tKey, []);
+          topicBuckets.get(tKey).push(s);
+        });
+        const topicQueues = shuffleArray(Array.from(topicBuckets.values()).map(arr => shuffleArray(arr)));
+
         const chosenSets = [];
         let accumulated = 0;
-        for (const s of shuffledSets) {
-          chosenSets.push(s);
-          pickedTestMetaMap.set(String(s.test_id), s);
-          accumulated += (s.total_questions || 10);
-          if (accumulated >= targetCount + 10) break;
+        const desiredAccum = isSingleSubject
+          ? Math.max(targetCount * 2, targetCount + 25)
+          : targetCount + 15;
+        let round = 0;
+
+        while (chosenSets.length < maxSetsPerSubject && chosenSets.length < poolStats.matchingSets.length) {
+          let addedInRound = false;
+          for (let i = 0; i < topicQueues.length && chosenSets.length < maxSetsPerSubject; i++) {
+            if (round < topicQueues[i].length) {
+              const s = topicQueues[i][round];
+              chosenSets.push(s);
+              pickedTestMetaMap.set(String(s.test_id), s);
+              accumulated += (s.total_questions || 10);
+              addedInRound = true;
+              // Round 0 mein har topic se kam se kam 1 set lene ki koshish karein (within cap)
+              if (round > 0 && accumulated >= desiredAccum) break;
+            }
+          }
+          if (!addedInRound || (round > 0 && accumulated >= desiredAccum)) break;
+          if (round === 0 && accumulated >= desiredAccum && chosenSets.length >= Math.min(topicQueues.length, maxSetsPerSubject)) break;
+          round++;
         }
+
         plan.push({ subName, targetCount, chosenSets });
       });
 
-      if (plan.length < 2) {
-        throw new Error("Please select at least 2 subjects with available questions.");
+      if (plan.length < 1) {
+        throw new Error("Please select at least 1 subject with available questions.");
       }
 
       const allTestIds = Array.from(pickedTestMetaMap.keys());
@@ -6102,7 +6160,8 @@ window.launchCustomMultiSubjectMock = async function() {
       const { data: qRows, error: qErr } = await supabaseClient
         .from("test_section_questions")
         .select(`section_id, question_number, questions (id, content, options, correct_answer, explanation)`)
-        .in("section_id", sectionIds);
+        .in("section_id", sectionIds)
+        .limit(1000);
       if (qErr || !qRows?.length) {
         throw new Error("Could not load questions from selected sets.");
       }
@@ -6142,7 +6201,7 @@ window.launchCustomMultiSubjectMock = async function() {
           });
         });
 
-        const pickedForSubject = shuffleArray(subPool).slice(0, targetCount);
+        const pickedForSubject = pickBalancedByTopic(subPool, targetCount, q => q.topic);
         if (pickedForSubject.length > 0) {
           sectionsMeta.push({
             name: subName,
@@ -6154,11 +6213,12 @@ window.launchCustomMultiSubjectMock = async function() {
       });
 
       if (compiledQuestions.length < 5) {
-        throw new Error("Not enough unique questions found for this combination.");
+        throw new Error("Not enough unique questions found for this selection.");
       }
     }
 
-    const isSectionsOrder = customMockConfig.orderMode === "sections";
+    const isMultiSubject = sectionsMeta.length > 1;
+    const isSectionsOrder = isMultiSubject && customMockConfig.orderMode === "sections";
     if (!isSectionsOrder) {
       compiledQuestions = shuffleArray(compiledQuestions);
     }
@@ -6167,9 +6227,16 @@ window.launchCustomMultiSubjectMock = async function() {
     const totalQs = compiledQuestions.length;
     const durationMins = Math.max(5, Math.ceil(totalQs * 0.6));
     const subSummary = sectionsMeta.map(s => s.name).join(" • ");
-    const mockTitle = customMockConfig.poolFilter === "starred"
-      ? `Starred Mock (${sectionsMeta.length} Subjects)`
-      : `Custom Mock (${sectionsMeta.length} Subjects)`;
+    const mockTitle = isMultiSubject
+      ? (customMockConfig.poolFilter === "starred"
+          ? `Starred Mock (${sectionsMeta.length} Subjects)`
+          : `Custom Mock (${sectionsMeta.length} Subjects)`)
+      : (customMockConfig.poolFilter === "starred"
+          ? `${sectionsMeta[0].name} Starred Mock`
+          : `${sectionsMeta[0].name} Mixed Mock`);
+    const defaultSectionLabel = isMultiSubject
+      ? (isSectionsOrder ? sectionsMeta[0].name : "Mixed Multi-Subject")
+      : `${sectionsMeta[0].name} (All Topics)`;
 
     closeCustomMockModal();
     mountExamSession({
@@ -6178,7 +6245,7 @@ window.launchCustomMultiSubjectMock = async function() {
       subject: subSummary,
       sections: isSectionsOrder ? sectionsMeta : null,
       total_duration_minutes: durationMins
-    }, compiledQuestions, isSectionsOrder ? sectionsMeta[0].name : "Mixed Multi-Subject");
+    }, compiledQuestions, defaultSectionLabel);
   } catch (err) {
     showAppNoticeModal("Custom Mock Error", "Could Not Build Paper", err.message, "⚠️", "Dismiss");
   } finally {
