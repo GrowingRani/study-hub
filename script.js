@@ -1076,6 +1076,7 @@ window.addEventListener("DOMContentLoaded", () => {
   initAuthSessionWatcher(); 
   setupMobileExamGestures();
   setupMobileFilterSwipeGestures();
+  initBottomSheetSwipeDismiss();
   initAnalyticsCarousels();
   initPlaylistSwipeGestures();
   initGlobalLongPress();
@@ -1427,7 +1428,7 @@ window.addEventListener("popstate", function(e) {
 });
 
 function setupMobileExamGestures() {
-  const panel = document.querySelector(".tcs-side-panel"), overlay = document.getElementById("paletteOverlay");
+  const panel = document.querySelector(".tcs-side-panel");
   const examWorkspace = document.querySelector(".question-workspace");
   if (!panel || !examWorkspace) return;
 
@@ -1438,26 +1439,10 @@ function setupMobileExamGestures() {
     panel.insertBefore(h, panel.firstChild);
   }
 
-  // 1. Palette Drawer Pull-Down Gesture
-  let pStartY = 0, pStartX = 0;
-  panel.addEventListener("touchstart", (e) => {
-    if (window.innerWidth > 768) return;
-    pStartY = e.touches[0].clientY;
-    pStartX = e.touches[0].clientX;
-  }, { passive: true });
-
-  panel.addEventListener("touchend", (e) => {
-    if (window.innerWidth > 768 || !panel.classList.contains("open")) return;
-    if ((e.changedTouches[0].clientY - pStartY) > 50 && Math.abs(e.changedTouches[0].clientX - pStartX) < 80) {
-      panel.classList.remove("open");
-      if (overlay) {
-        overlay.classList.remove("open");
-        overlay.style.pointerEvents = "none";
-      }
-    }
-  }, { passive: true });
+  // 1. Palette Drawer Pull-Down is handled by universal initBottomSheetSwipeDismiss()
 
   // 2. 🚀 Edge-Safe Center-Only Horizontal Swipe Navigation
+
   let touchStartX = 0, touchStartY = 0, touchStartTime = 0;
   const EDGE_DEADZONE = 30; // Kinare ke 30px me swipe disable rahega (OS back gesture safe)
   const SWIPE_THRESHOLD = 50; // Minimum drag distance
@@ -1716,6 +1701,196 @@ function setupMobileFilterSwipeGestures() {
     el.addEventListener("touchend", (e) => finishGesture(e, false), { passive: true });
     el.addEventListener("touchcancel", (e) => finishGesture(e, true), { passive: true });
   });
+}
+
+function initBottomSheetSwipeDismiss() {
+  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .tcs-side-panel";
+  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header";
+
+  let activeCtx = null;
+  let startX = 0, startY = 0, startTime = 0, currentDy = 0;
+  let gestureState = null; // null | "drag" | "ignore"
+  let startedOnHandle = false;
+  let scrollAncestor = null;
+
+  const findScrollableAncestor = (target, boundaryEl) => {
+    let node = target;
+    while (node && node !== boundaryEl && node !== document.body) {
+      if (node.nodeType === 1) {
+        const oy = window.getComputedStyle(node).overflowY;
+        if ((oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1) {
+          return node;
+        }
+      }
+      node = node.parentElement;
+    }
+    return null;
+  };
+
+  const resolveSheetContext = (target) => {
+    if (!target || window.innerWidth > 768) return null;
+    const sheet = target.closest(SHEET_SELECTOR);
+    if (!sheet || sheet.dataset.swipeClosing === "1") return null;
+
+    if (sheet.classList.contains("mission-briefing-sheet")) {
+      const modal = document.getElementById("missionBriefingModal");
+      if (!modal || modal.style.display === "none") return null;
+      return { sheet, closeFn: closeMissionBriefingModal };
+    }
+    if (sheet.id === "practiceModeSwitcherSheet") {
+      if (sheet.style.display === "none") return null;
+      return { sheet, closeFn: closePracticeModeSwitcher };
+    }
+    if (sheet.classList.contains("custom-mock-sheet")) {
+      const modal = document.getElementById("customMockModal");
+      if (!modal || modal.style.display === "none") return null;
+      return { sheet, closeFn: closeCustomMockModal };
+    }
+    if (sheet.classList.contains("audit-queue-sheet")) {
+      const modal = document.getElementById("auditQueueModal");
+      if (!modal || modal.style.display === "none") return null;
+      return { sheet, closeFn: closeAuditQueueModal };
+    }
+    if (sheet.classList.contains("tcs-side-panel")) {
+      if (!sheet.classList.contains("open")) return null;
+      return {
+        sheet,
+        closeFn: () => {
+          sheet.classList.remove("open");
+          const ov = document.getElementById("paletteOverlay");
+          if (ov) {
+            ov.classList.remove("open");
+            ov.style.pointerEvents = "none";
+          }
+        }
+      };
+    }
+    if (sheet.classList.contains("playlist-bottom-sheet")) {
+      const overlay = document.getElementById(sheet.id + "Overlay");
+      if (!overlay || !overlay.classList.contains("open")) return null;
+      const closeMap = {
+        playlistBottomSheet: closePlaylistBottomSheet,
+        stageSortBottomSheet: closeStageSortSheet,
+        questionFlagBottomSheet: closeQuestionFlagSheet,
+        questionNoteBottomSheet: closeQuestionNoteSheet
+      };
+      const closeFn = closeMap[sheet.id];
+      return closeFn ? { sheet, closeFn } : null;
+    }
+    return null;
+  };
+
+  const snapBack = (sheet) => {
+    sheet.style.transition = "transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)";
+    sheet.style.transform = "translate3d(0, 0, 0)";
+    setTimeout(() => {
+      sheet.style.transition = "";
+      sheet.style.transform = "";
+      sheet.style.willChange = "";
+    }, 230);
+  };
+
+  const detachMoveListeners = () => {
+    document.removeEventListener("touchmove", onTouchMove, { passive: false });
+    document.removeEventListener("touchend", onTouchEnd);
+    document.removeEventListener("touchcancel", onTouchCancel);
+  };
+
+  const onTouchMove = (e) => {
+    if (!activeCtx || gestureState === "ignore") return;
+    if (e.touches.length !== 1) {
+      if (gestureState === "drag") snapBack(activeCtx.sheet);
+      gestureState = "ignore";
+      detachMoveListeners();
+      return;
+    }
+
+    const dx = e.touches[0].clientX - startX;
+    const dy = e.touches[0].clientY - startY;
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+
+    if (gestureState === null) {
+      if (Math.max(absX, absY) < 8) return;
+      if (dy > 0 && dy > absX * 1.25 && (startedOnHandle || !scrollAncestor || scrollAncestor.scrollTop <= 2)) {
+        gestureState = "drag";
+        activeCtx.sheet.style.willChange = "transform";
+      } else {
+        gestureState = "ignore";
+        detachMoveListeners();
+        return;
+      }
+    }
+
+    if (e.cancelable) e.preventDefault();
+    currentDy = Math.max(0, dy);
+    activeCtx.sheet.style.transition = "none";
+    activeCtx.sheet.style.transform = `translate3d(0, ${currentDy}px, 0)`;
+  };
+
+  const finishDrag = (isCancelled = false) => {
+    detachMoveListeners();
+    if (!activeCtx || gestureState !== "drag") {
+      activeCtx = null;
+      gestureState = null;
+      return;
+    }
+
+    const { sheet, closeFn } = activeCtx;
+    const elapsed = Math.max(1, Date.now() - startTime);
+    const velocity = currentDy / elapsed;
+    const threshold = Math.min(110, Math.max(68, (sheet.offsetHeight || 320) * 0.24));
+    const shouldDismiss = !isCancelled && (currentDy >= threshold || (currentDy >= 36 && velocity >= 0.45));
+
+    activeCtx = null;
+    gestureState = null;
+
+    if (!shouldDismiss) {
+      return snapBack(sheet);
+    }
+
+    sheet.dataset.swipeClosing = "1";
+    document.activeElement?.blur?.();
+    sheet.style.transition = "transform 0.18s cubic-bezier(0.32, 0, 0.67, 0)";
+    sheet.style.transform = "translate3d(0, 100%, 0)";
+
+    setTimeout(() => {
+      sheet.style.transition = "none";
+      closeFn();
+      void sheet.offsetWidth;
+      sheet.style.transform = "";
+      sheet.style.transition = "";
+      sheet.style.willChange = "";
+      delete sheet.dataset.swipeClosing;
+    }, 180);
+  };
+
+  const onTouchEnd = () => finishDrag(false);
+  const onTouchCancel = () => finishDrag(true);
+
+  document.addEventListener("touchstart", (e) => {
+    detachMoveListeners();
+    activeCtx = null;
+    gestureState = null;
+    currentDy = 0;
+
+    if (window.innerWidth > 768 || e.touches.length !== 1) return;
+    if (e.target.closest("input, textarea, select")) return;
+
+    const ctx = resolveSheetContext(e.target);
+    if (!ctx) return;
+
+    activeCtx = ctx;
+    startedOnHandle = Boolean(e.target.closest(HANDLE_SELECTOR));
+    scrollAncestor = startedOnHandle ? null : findScrollableAncestor(e.target, ctx.sheet);
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    startTime = Date.now();
+
+    document.addEventListener("touchmove", onTouchMove, { passive: false });
+    document.addEventListener("touchend", onTouchEnd, { passive: true });
+    document.addEventListener("touchcancel", onTouchCancel, { passive: true });
+  }, { passive: true });
 }
 
 window.updateBottomNav = function(clickedBtn) {
@@ -3248,12 +3423,7 @@ async function mountDashboard(isInitialLoad = false) {
   const isOverdriveInit = !isSun && cachedCount >= 100;
   const attFillInit = document.getElementById("centuryAttemptedFill");
   const masFillInit = document.getElementById("centuryMasteredFill");
-  const capFillInit = document.getElementById("centuryCapacityFill");
   const trackInit = attFillInit?.parentElement || document.querySelector(".multi-tier-track") || document.querySelector(".century-progress-track");
-
-  // Decouple Staging fill permanently
-  if (capFillInit) capFillInit.style.display = "none";
-
   const savedSunPoolInit = (isSun && roll) ? appStorage.getJSON(`daily_booster_pool_${roll}_${getLocalDateString()}`, []) : [];
   const sunPoolTotalInit = savedSunPoolInit.length;
 
@@ -4201,17 +4371,16 @@ async function renderHomePlaylists() {
       masPct = Math.min(attPct, Math.round((todayMasteredQ / 100) * 100));
     }
 
-    const capFill = document.getElementById("centuryCapacityFill"), 
-          attFill = document.getElementById("centuryAttemptedFill"), 
+    const attFill = document.getElementById("centuryAttemptedFill"), 
           masFill = document.getElementById("centuryMasteredFill"), 
           meterText = document.getElementById("centuryLoadText"),
           subText = document.getElementById("centurySubtitleText");
     const trackElement = attFill?.parentElement || document.querySelector(".multi-tier-track") || document.querySelector(".century-progress-track");
 
-    // (A) Staging Fill Decoupled & Dual-Scale Fills (Green = Correct, Red = Errors)
-    if (capFill) capFill.style.display = "none";
+    // (A) Dual-Scale Fills (Green = Correct, Red = Errors)
     if (attFill) attFill.style.width = attPct + "%"; 
     if (masFill) masFill.style.width = masPct + "%";
+
 
     // (B) Dynamic Subtitle Scale Indicator
     if (subText) {
@@ -5231,12 +5400,9 @@ window.openPlaylistBottomSheet = function(testId) {
     `;
   });
   opts.innerHTML = html;
-  overlay.style.display = "block"; 
-  overlay.style.pointerEvents = "auto"; 
-  overlay.classList.add("open"); 
-  bs.style.visibility = "visible";
-  bs.style.bottom = "0";
+  showBottomSheetDrawer(overlay, bs);
 };
+
 
 function openBottomSheetDrawer(overlayId, sheetId, closeFn) {
   let overlay = document.getElementById(overlayId);
