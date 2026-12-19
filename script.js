@@ -3314,9 +3314,8 @@ function renderRecentHistoryShelf() {
     const modeKey = item.mode || "read";
     const resumeLabel = modeLabels[modeKey] || "▶ Resume";
     const scoreText = meta.isAtt
-      ? `★ ${Number.isInteger(meta.bestScore) ? meta.bestScore : meta.bestScore.toFixed(1)}/${meta.maxMarks}`
+      ? `<span>★ ${Number.isInteger(meta.bestScore) ? meta.bestScore : meta.bestScore.toFixed(1)}/${meta.maxMarks}</span><span class="set-att-pill" title="${meta.attempts.length} ${meta.attempts.length === 1 ? "Attempt" : "Attempts"}">${meta.attempts.length}×</span>`
       : `${meta.qCount} Qs`;
-
     return `
       <div class="history-mini-card mode-${modeKey}" onclick="openMissionBriefingModal(${item.test_id})" title="Tap for options or click Resume">
         <div class="history-card-top">
@@ -5157,11 +5156,14 @@ function buildCatalogSetCardHtml(testId, options = {}) {
     : "";
   const isRoll = isRollover ? `<span class="set-rollover-tag">⚠️ ROLLOVER</span>` : "";
 
-  let scoreLine = `<span style="color:var(--text-muted);">${meta.duration}m • Untested</span>`;
+  let scoreLine = `<span style="color:var(--text-muted);"><span class="set-untested-dur">${meta.duration}m • </span>Untested</span>`;
   if (meta.isAtt && meta.attempts.length > 0) {
     const fmtBest = Number.isInteger(meta.bestScore) ? meta.bestScore : meta.bestScore.toFixed(1);
-    scoreLine = `<span style="color:${meta.bestPct >= 100 ? 'var(--success-dark)' : 'var(--warning-dark)'}; font-weight:700;">★ ${fmtBest}/${meta.maxMarks} (${Math.round(meta.bestPct)}%)</span>`;
+    const attCount = meta.attempts.length;
+    const attTitle = `${attCount} ${attCount === 1 ? "Attempt" : "Attempts"}`;
+    scoreLine = `<span class="set-best-score" style="color:${meta.bestPct >= 100 ? 'var(--success-dark)' : 'var(--warning-dark)'}; font-weight:700;">★ ${fmtBest}/${meta.maxMarks} (${Math.round(meta.bestPct)}%)</span><span class="set-att-pill" title="${attTitle}">${attCount} att</span>`;
   }
+
 
   const starredPl = getSystemPlaylist("Starred Sets");
   const isStarred = starredPl && userPlaylistItems.some(pi => String(pi.playlist_id) === String(starredPl.id) && String(pi.test_id) === String(testId));
