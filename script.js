@@ -11912,47 +11912,207 @@ window.viewNoteQuestion = async function(encodedId) {
 };
 
 // 🎙️ MODULAR VOICE-TO-NOTE ENGINE (Option 2 Native Live STT + Option 1 AI Plug-in Ready)
+// 🎙️ HYBRID VOICE-TO-NOTE ENGINE (Primary: Gemini Transcribe 1 Smart Mode | Fallback: Native Live STT)
 const noteVoiceEngine = {
-  provider: "native",
   recognition: null,
+  mediaRecorder: null,
+  mediaStream: null,
+  audioChunks: [],
   isRecording: false,
-  lang: appStorage.get("note_voice_lang", "en-IN"),
-  maxLen: 1500,
+  isProcessing: false,
+  _activeMode: null, // "ai" | "native"
+  _discardOnStop: false,
   _autoStopTimer: null,
+  _tickTimer: null,
+  _recordStartMs: 0,
+  lang: appStorage.get("note_voice_lang", "auto"), // "auto" | "en-IN" | "hi-IN"
+  maxLen: 500,
 
-  isSupported() {
+  isAISupported() {
+    return Boolean(
+      navigator.onLine &&
+      navigator.mediaDevices?.getUserMedia &&
+      typeof window.MediaRecorder !== "undefined"
+    );
+  },
+
+  isNativeSupported() {
     return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
   },
 
+  isSupported() {
+    return this.isAISupported() || this.isNativeSupported();
+  },
+
+  getLangBadgeLabel() {
+    if (this.lang === "en-IN") return "EN";
+    if (this.lang === "hi-IN") return "HI";
+    return "AUTO";
+  },
+
   toggleLang() {
-    this.lang = this.lang === "en-IN" ? "hi-IN" : "en-IN";
+    const order = ["auto", "en-IN", "hi-IN"];
+    const nextIdx = (order.indexOf(this.lang) + 1) % order.length;
+    this.lang = order[nextIdx];
     appStorage.set("note_voice_lang", this.lang);
+
     const langBtn = document.getElementById("btnNoteVoiceLang");
-    if (langBtn) langBtn.innerText = this.lang === "hi-IN" ? "HI" : "EN-IN";
-    if (this.isRecording) {
+    if (langBtn) langBtn.innerText = this.getLangBadgeLabel();
+
+    if (this.isRecording && this._activeMode === "native") {
       this.stop(true);
-      setTimeout(() => this.start(), 120);
+      setTimeout(() => this.startNative(), 120);
     }
   },
 
   toggle() {
-    if (this.isRecording) this.stop();
+    if (this.isProcessing) return;
+    if (this.isRecording) this.stop(false);
     else this.start();
   },
 
-  start() {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) return showSelectionToast("Voice input not supported in this browser");
-    if (this.isRecording) return;
-
+  async start() {
+    if (this.isRecording || this.isProcessing) return;
     const ta = document.getElementById("inputQuestionNoteText");
     if (ta && window.innerWidth <= 768) ta.blur();
 
+    if (this.isAISupported()) {
+      await this.startAI();
+    } else if (this.isNativeSupported()) {
+      this.startNative();
+    } else {
+      showSelectionToast("Voice input not supported in this browser");
+    }
+  },
+
+  async startAI() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus"
+      ];
+      const chosenMime = preferredTypes.find(t => MediaRecorder.isTypeSupported?.(t)) || "";
+      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+
+      this.mediaStream = stream;
+      this.mediaRecorder = recorder;
+      this.audioChunks = [];
+      this._discardOnStop = false;
+      this._activeMode = "ai";
+      this._recordStartMs = Date.now();
+      this.isRecording = true;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) this.audioChunks.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        const shouldDiscard = this._discardOnStop;
+        const chunks = this.audioChunks;
+        const mime = recorder.mimeType || chosenMime || "audio/webm";
+        this.releaseMediaResources();
+
+        if (shouldDiscard || !chunks.length) {
+          this.syncUI("");
+          return;
+        }
+        const blob = new Blob(chunks, { type: mime });
+        if (blob.size < 600) {
+          this.syncUI("");
+          return showSelectionToast("🎙️ Recording too short — hold & speak clearly");
+        }
+        await this.transcribeBlobWithGemini(blob, mime);
+      };
+
+      recorder.start();
+      this.syncUI("Recording... Tap button again to finish");
+
+      clearInterval(this._tickTimer);
+      this._tickTimer = setInterval(() => {
+        if (!this.isRecording || this._activeMode !== "ai") return;
+        const secs = Math.floor((Date.now() - this._recordStartMs) / 1000);
+        const mm = Math.floor(secs / 60);
+        const ss = String(secs % 60).padStart(2, "0");
+        this.syncUI(`Recording ${mm}:${ss} • Tap to transcribe`);
+      }, 500);
+
+      clearTimeout(this._autoStopTimer);
+      this._autoStopTimer = setTimeout(() => {
+        if (this.isRecording && this._activeMode === "ai") {
+          this.stop(false);
+        }
+      }, 45000);
+    } catch (err) {
+      this.releaseMediaResources();
+      if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
+        showSelectionToast("⚠️ Microphone permission denied");
+      } else if (this.isNativeSupported()) {
+        this.startNative();
+      } else {
+        showSelectionToast("⚠️ Could not access microphone");
+      }
+      this.syncUI("");
+    }
+  },
+
+  blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const dataUrl = String(reader.result || "");
+        const commaIdx = dataUrl.indexOf(",");
+        resolve(commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : "");
+      };
+      reader.onerror = () => reject(new Error("Audio read failed"));
+      reader.readAsDataURL(blob);
+    });
+  },
+
+  async transcribeBlobWithGemini(blob, mimeType) {
+    this.isProcessing = true;
+    this.syncUI("Transcribing with AI...");
+    try {
+      const audioBase64 = await this.blobToBase64(blob);
+      const contextTerms = [activeNoteTarget?.subject, activeNoteTarget?.topic].filter(Boolean);
+
+      const { data, error } = await supabaseClient.functions.invoke("transcribe-note", {
+        body: {
+          audioBase64,
+          mimeType,
+          langMode: this.lang,
+          contextTerms
+        }
+      });
+
+      if (error) throw error;
+      const text = String(data?.text || "").trim();
+      if (!text) {
+        showSelectionToast("No speech detected");
+      } else {
+        this.insertTranscript(text);
+      }
+    } catch (err) {
+      console.warn("AI transcription fallback:", err);
+      showSelectionToast("⚠️ AI voice unavailable — try again or use offline mic");
+    } finally {
+      this.isProcessing = false;
+      this.syncUI("");
+    }
+  },
+
+  startNative() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return showSelectionToast("Voice input not supported in this browser");
+
     const rec = new SpeechRec();
-    rec.lang = this.lang;
+    rec.lang = this.lang === "hi-IN" ? "hi-IN" : "en-IN";
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
+    this._activeMode = "native";
 
     rec.onstart = () => {
       this.isRecording = true;
@@ -11960,7 +12120,7 @@ const noteVoiceEngine = {
       clearTimeout(this._autoStopTimer);
       this._autoStopTimer = setTimeout(() => {
         if (this.isRecording) {
-          this.stop();
+          this.stop(false);
           showSelectionToast("🎙️ Voice capture paused (45s limit)");
         }
       }, 45000);
@@ -11981,6 +12141,7 @@ const noteVoiceEngine = {
     rec.onerror = (event) => {
       if (event.error === "no-speech") return;
       this.isRecording = false;
+      this._activeMode = null;
       this.syncUI("");
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         showSelectionToast("⚠️ Microphone permission denied");
@@ -11988,20 +12149,57 @@ const noteVoiceEngine = {
     };
 
     rec.onend = () => {
-      if (this.isRecording) {
-        try { rec.start(); } catch (e) { this.isRecording = false; this.syncUI(""); }
+      if (this.isRecording && this._activeMode === "native") {
+        try { rec.start(); } catch (e) { this.isRecording = false; this._activeMode = null; this.syncUI(""); }
       } else {
         this.syncUI("");
       }
     };
 
     this.recognition = rec;
-    try { rec.start(); } catch (e) { this.isRecording = false; this.syncUI(""); }
+    try {
+      rec.start();
+    } catch (e) {
+      this.isRecording = false;
+      this._activeMode = null;
+      this.syncUI("");
+    }
+  },
+
+  releaseMediaResources() {
+    clearInterval(this._tickTimer);
+    clearTimeout(this._autoStopTimer);
+    this._tickTimer = null;
+    this._autoStopTimer = null;
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+      this.mediaStream = null;
+    }
+    this.mediaRecorder = null;
+    this.audioChunks = [];
+    this.isRecording = false;
+    this._activeMode = null;
   },
 
   stop(silent = false) {
-    this.isRecording = false;
     clearTimeout(this._autoStopTimer);
+    clearInterval(this._tickTimer);
+
+    if (this._activeMode === "ai" && this.mediaRecorder) {
+      this._discardOnStop = Boolean(silent);
+      this.isRecording = false;
+      try {
+        if (this.mediaRecorder.state !== "inactive") this.mediaRecorder.stop();
+        else this.releaseMediaResources();
+      } catch (e) {
+        this.releaseMediaResources();
+      }
+      if (silent) this.syncUI("");
+      return;
+    }
+
+    this.isRecording = false;
+    this._activeMode = null;
     if (this.recognition) {
       try { this.recognition.stop(); } catch (e) {}
       this.recognition = null;
@@ -12035,9 +12233,10 @@ const noteVoiceEngine = {
     const nextPos = before.length + clipped.length;
     try { ta.setSelectionRange(nextPos, nextPos); } catch (e) {}
     if (counter) counter.innerText = `${ta.value.length} / ${this.maxLen}`;
+    if (typeof syncNoteEditorSaveState === "function") syncNoteEditorSaveState();
   },
 
-  syncUI(interimText = "") {
+  syncUI(statusText = "") {
     const micBtn = document.getElementById("btnNoteVoiceMic");
     const ta = document.getElementById("inputQuestionNoteText");
     const interimEl = document.getElementById("noteInterimStrip");
@@ -12045,15 +12244,28 @@ const noteVoiceEngine = {
 
     if (micBtn) {
       micBtn.classList.toggle("is-recording", this.isRecording);
-      micBtn.title = this.isRecording ? "Stop Dictation" : "Speak Note (Voice-to-Text)";
-      micBtn.innerHTML = this.isRecording
-        ? `<span class="voice-wave-bars"><span></span><span></span><span></span></span><span>Listening</span>`
-        : `${micIconSvg}<span>Speak</span>`;
+      micBtn.classList.toggle("is-processing", this.isProcessing);
+      micBtn.disabled = this.isProcessing;
+
+      if (this.isProcessing) {
+        micBtn.title = "Transcribing audio...";
+        micBtn.innerHTML = `<span class="btn-micro-spinner"></span><span>Processing</span>`;
+      } else if (this.isRecording) {
+        micBtn.title = "Stop & Transcribe";
+        micBtn.innerHTML = `<span class="voice-wave-bars"><span></span><span></span><span></span></span><span>Stop</span>`;
+      } else {
+        micBtn.title = "Speak Note (AI Voice-to-Text)";
+        micBtn.innerHTML = `${micIconSvg}<span>Speak</span>`;
+      }
     }
-    if (ta) ta.classList.toggle("is-listening", this.isRecording);
+
+    const activeVisual = this.isRecording || this.isProcessing;
+    if (ta) ta.classList.toggle("is-listening", activeVisual);
+    document.getElementById("noteUnifiedCanvas")?.classList.toggle("is-listening", activeVisual);
+
     if (interimEl) {
-      if (this.isRecording && interimText) {
-        interimEl.textContent = `🎙️ ${interimText}...`;
+      if (activeVisual && statusText) {
+        interimEl.textContent = `🎙️ ${statusText}`;
         interimEl.classList.add("active");
       } else {
         interimEl.textContent = "";
@@ -12062,6 +12274,7 @@ const noteVoiceEngine = {
     }
   }
 };
+
 
 window.toggleNoteVoiceDictation = () => noteVoiceEngine.toggle();
 window.toggleNoteVoiceLanguage = () => noteVoiceEngine.toggleLang();
@@ -12215,7 +12428,7 @@ function renderUnifiedNoteEditorSheet(config) {
 
   const voiceDockHtml = noteVoiceEngine.isSupported()
     ? `<div class="note-voice-dock">
-         <button type="button" id="btnNoteVoiceLang" class="btn-note-voice-lang" onclick="toggleNoteVoiceLanguage()" title="Switch Dictation Language">${noteVoiceEngine.lang === "hi-IN" ? "HI" : "EN-IN"}</button>
+         <button type="button" id="btnNoteVoiceLang" class="btn-note-voice-lang" onclick="toggleNoteVoiceLanguage()" title="Dictation Mode: Auto (EN+HI) / EN / HI">${noteVoiceEngine.getLangBadgeLabel()}</button>
          <button type="button" id="btnNoteVoiceMic" class="btn-note-mic" onclick="toggleNoteVoiceDictation()" title="Speak Note (Voice-to-Text)">${micIconSvg}<span>Speak</span></button>
        </div>`
     : "";
