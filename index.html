@@ -985,7 +985,59 @@
     </div>
   </section>
 
+  <!-- ================= SCREEN 7: FULL-SCREEN MY NOTES WORKSPACE ================= -->
+  <section id="viewNotes" class="view-screen notes-ws-screen" style="display: none;">
+    <header class="practice-top-bar glass-header notes-ws-topbar">
+      <div class="notes-ws-bar-default" id="notesWsDefaultBar">
+        <div class="practice-header-left">
+          <button type="button" class="btn-masthead-back" onclick="closeMyNotesModal(true)" title="Back">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div class="practice-title-stack">
+            <h2 class="practice-main-title">My Notes</h2>
+            <span class="practice-meta-sub" id="notesWsSubtitle">Loading notes...</span>
+          </div>
+        </div>
+
+        <div class="practice-header-right">
+          <button type="button" class="btn-masthead-search hide-on-desktop" id="btnNotesWsSearchOpen" onclick="toggleNotesWsSearch(true)" title="Search Notes">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+          </button>
+          <button type="button" class="btn-notes-ws-new" onclick="openNewNoteFromWorkspace()" title="Add New Note">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>New</span>
+          </button>
+          <button type="button" class="theme-toggle-btn btn-ghost icon-btn" title="Toggle Theme">🌙</button>
+        </div>
+      </div>
+
+      <!-- Expandable Mobile Search Bar -->
+      <div class="notes-ws-bar-search" id="notesWsSearchBar" style="display: none;">
+        <span class="search-bar-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </span>
+        <input type="text" id="inputNotesWsSearchMob" class="masthead-search-input" placeholder="Search rules, tricks, topics..." autocomplete="off" oninput="filterMyNotesModalSearch(this.value)">
+        <button type="button" class="btn-masthead-close-search" onclick="toggleNotesWsSearch(false)" title="Close Search">✕</button>
+      </div>
+    </header>
+
+    <main class="notes-ws-viewport" id="notesWorkspaceContainer"></main>
+  </section>
+
   <!-- Global Assessment Modal Container -->
+
   <div id="submitModalContainer" style="display: none;"></div>
 
   <!-- ================= 🚨 PRE-FLIGHT MISSION BRIEFING & STUDY MODE LAUNCHER ================= -->

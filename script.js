@@ -276,8 +276,10 @@ let activeNotesSearchQuery = "";
 let activeNoteMenuTargetId = null;
 let collapsedNoteGroups = new Set();
 let myNotesModalSubjectFilter = "all";
+let myNotesModalTopicFilter = "all";
 let myNotesModalTagFilter = "all";
 let myNotesModalSearchQuery = "";
+let isNotesWsSearchOpen = false;
 let auditQueueFilter = "all";
 let auditQueueSearchQuery = "";
 let pendingVerifyQuestionId = null;
@@ -1183,9 +1185,9 @@ const OVERLAYS = [
     { id: 'questionFlagBottomSheetOverlay', action: closeQuestionFlagSheet },
     { id: 'questionNoteBottomSheetOverlay', action: closeQuestionNoteSheet },
     { id: 'auditQueueModal', action: closeAuditQueueModal },
-    { id: 'customMockModal', action: closeCustomMockModal },
-    { id: 'myNotesModal', action: closeMyNotesModal }
+    { id: 'customMockModal', action: closeCustomMockModal }
   ];
+
   for (const item of OVERLAYS) {
     if (isVisible(item.id)) {
       item.action();
@@ -1214,10 +1216,11 @@ const OVERLAYS = [
 }
 
 function renderViewDOM(viewId) {
-  ["viewLogin", "viewDashboard", "viewLibrary", "viewExam", "viewSolutions", "viewAnalytics", "viewPractice", "viewProfile"].forEach(id => {
+  ["viewLogin", "viewDashboard", "viewLibrary", "viewExam", "viewSolutions", "viewAnalytics", "viewPractice", "viewProfile", "viewNotes"].forEach(id => {
     const el = document.getElementById(id); 
     if (el) el.style.display = (id === viewId) ? "flex" : "none";
   });
+
 
   const isMobile = window.innerWidth <= 768;
   document.body.classList.toggle("mobile-playlist-active", viewId === "viewDashboard" && isMobilePlaylistStageOpen && isMobile);
@@ -1338,6 +1341,12 @@ window.addEventListener("popstate", function(e) {
     return; 
   }
 
+  if (currentActiveView === 'viewNotes' && isNotesWsSearchOpen) {
+    toggleNotesWsSearch(false);
+    history.pushState({ page: 'notes-workspace', view: 'viewNotes' }, '', '#viewNotes');
+    return;
+  }
+
   if (currentActiveView === 'viewSolutions') {
     closeExamAndReload();
     return;
@@ -1364,10 +1373,13 @@ window.addEventListener("popstate", function(e) {
         isMobileLibTopicOpen = Boolean(e.state.page === "lib-topic" && window.innerWidth <= 768);
         document.body.classList.toggle("mobile-lib-topic-active", isMobileLibTopicOpen);
         renderTopicSets();
+      } else if (e.state.view === 'viewNotes') {
+        renderMyNotesWorkspace();
       }
       return;
     }
   }
+
 
   if (currentActiveView === 'viewLibrary') {
     if (isLibTopicSearchOpen) {
@@ -1420,9 +1432,12 @@ window.addEventListener("popstate", function(e) {
       if (document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
     } else if (e.state.view === 'viewProfile') {
       renderProfileFlaggedQueue();
+    } else if (e.state.view === 'viewNotes') {
+      renderMyNotesWorkspace();
     }
     renderViewDOM(e.state.view);
     return;
+
   }
 
   if (['viewLibrary', 'viewAnalytics', 'viewProfile'].includes(currentActiveView)) {
@@ -1715,8 +1730,12 @@ function setupMobileFilterSwipeGestures() {
 }
 
 function initBottomSheetSwipeDismiss() {
-  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .my-notes-sheet, .tcs-side-panel";
-  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header, .my-notes-header";
+    if (sheet.classList.contains("my-notes-sheet")) {
+      const modal = document.getElementById("myNotesModal");
+      if (!modal || modal.style.display === "none") return null;
+      return { sheet, closeFn: closeMyNotesModal };
+    }
+
   let activeCtx = null;
   let startX = 0, startY = 0, startTime = 0, currentDy = 0;
   let gestureState = null; // null | "drag" | "ignore"
@@ -1761,11 +1780,9 @@ function initBottomSheetSwipeDismiss() {
       if (!modal || modal.style.display === "none") return null;
       return { sheet, closeFn: closeAuditQueueModal };
     }
-    if (sheet.classList.contains("my-notes-sheet")) {
-      const modal = document.getElementById("myNotesModal");
-      if (!modal || modal.style.display === "none") return null;
-      return { sheet, closeFn: closeMyNotesModal };
-    }
+  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .tcs-side-panel";
+  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header";
+
 
     if (sheet.classList.contains("tcs-side-panel")) {
       if (!sheet.classList.contains("open")) return null;
@@ -10845,24 +10862,25 @@ const NOTE_TAGS = [
   {
     key: "rule",
     label: "Rule",
-    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>`
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"></path><path d="M11.8 5.8l-2.2 2.2"></path><path d="M15 9l-2.2 2.2"></path><path d="M18.2 12.2l-2.2 2.2"></path></svg>`
   },
   {
     key: "trick",
     label: "Trick",
-    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>`
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path><path d="M9 18h6"></path><path d="M10 22h4"></path></svg>`
   },
   {
     key: "trap",
     label: "Trap",
-    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18v-5a5 5 0 0 1 10 0v5"></path><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"></path><path d="M12 2v2"></path><path d="M4.5 6.5l1.5 1.5"></path><path d="M19.5 6.5L18 8"></path></svg>`
   },
   {
     key: "fact",
     label: "Fact",
-    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"></path><path d="m9 12 2 2 4-4"></path></svg>`
   }
 ];
+
 
 function getNoteTagBadgeHtml(tagKey) {
   const found = NOTE_TAGS.find(t => t.key === String(tagKey || "").toLowerCase());
@@ -11072,11 +11090,11 @@ function refreshVisibleNotesSurfaces() {
       renderTopicSets();
     }
   }
-  const modal = document.getElementById("myNotesModal");
-  if (modal && modal.style.display === "flex") {
-    renderMyNotesModalBody();
+  if (document.getElementById("viewNotes")?.style.display === "flex") {
+    renderMyNotesWorkspace(true);
   }
 }
+
 
 
 function syncQuestionNoteVisuals(qId, noteText) {
@@ -11514,125 +11532,314 @@ window.clearSubjectNotesSearch = function() {
 };
 
 // 📚 CROSS-SUBJECT MY NOTES MODAL (LAUNCHED FROM LIBRARY HUB)
-window.openMyNotesModal = function() {
-  myNotesModalSubjectFilter = "all";
+window.openMyNotesModal = function(initialSubject = null) {
+  if (initialSubject) {
+    myNotesModalSubjectFilter = initialSubject;
+  } else if (myNotesModalSubjectFilter !== "all" && myNotesModalSubjectFilter !== "__pinned__") {
+    const hasStill = Array.from(userNotesRecordsMap.values()).some(
+      r => (r.subject || "General Studies").trim().toLowerCase() === myNotesModalSubjectFilter.toLowerCase()
+    );
+    if (!hasStill) myNotesModalSubjectFilter = "all";
+  }
+
+  myNotesModalTopicFilter = "all";
   myNotesModalTagFilter = "all";
   myNotesModalSearchQuery = "";
+  isNotesWsSearchOpen = false;
+  syncNotesWsSearchBarDOM(false);
 
-  let modal = document.getElementById("myNotesModal");
-  if (!modal) {
-    modal = document.createElement("div");
-    modal.id = "myNotesModal";
-    modal.className = "tcs-modal-overlay";
-    modal.style.zIndex = "3240";
-    modal.onclick = (e) => { if (e.target === modal) closeMyNotesModal(); };
-    document.body.appendChild(modal);
-  }
-  modal.style.setProperty("display", "flex", "important");
-  modal.style.pointerEvents = "auto";
-  renderMyNotesModalBody();
+  closeAllOverlaysAndPopups();
+  renderViewDOM("viewNotes");
+  renderMyNotesWorkspace();
+
+  history.pushState({ page: "notes-workspace", view: "viewNotes" }, "", "#viewNotes");
 };
 
-window.closeMyNotesModal = () => toggleModalDOM("myNotesModal", false);
+window.closeMyNotesModal = function(fromBackBtn = false) {
+  isNotesWsSearchOpen = false;
+  syncNotesWsSearchBarDOM(false);
+  if (fromBackBtn && history.state?.page === "notes-workspace") {
+    return history.back();
+  }
+  if (fromBackBtn) {
+    switchView("viewLibrary", false);
+  }
+};
 
-window.setMyNotesModalSubject = function(subName) {
-  myNotesModalSubjectFilter = subName || "all";
-  renderMyNotesModalBody();
+function syncNotesWsSearchBarDOM(isOpen) {
+  const defBar = document.getElementById("notesWsDefaultBar");
+  const searchBar = document.getElementById("notesWsSearchBar");
+  const mobInp = document.getElementById("inputNotesWsSearchMob");
+  if (defBar) defBar.style.display = isOpen ? "none" : "flex";
+  if (searchBar) searchBar.style.display = isOpen ? "flex" : "none";
+  if (mobInp) mobInp.value = myNotesModalSearchQuery;
+}
+
+window.toggleNotesWsSearch = function(openState) {
+  const next = typeof openState === "boolean" ? openState : !isNotesWsSearchOpen;
+  isNotesWsSearchOpen = next;
+  if (!next) {
+    myNotesModalSearchQuery = "";
+    const deskInp = document.getElementById("inputNotesWsSearchDesk");
+    if (deskInp) deskInp.value = "";
+  }
+  syncNotesWsSearchBarDOM(next);
+  renderMyNotesWorkspace(true);
+  if (next) {
+    setTimeout(() => document.getElementById("inputNotesWsSearchMob")?.focus(), 40);
+  }
+};
+
+window.openNewNoteFromWorkspace = function() {
+  const prefillSub = (myNotesModalSubjectFilter !== "all" && myNotesModalSubjectFilter !== "__pinned__")
+    ? myNotesModalSubjectFilter
+    : "";
+  const prefillTopic = myNotesModalTopicFilter !== "all" ? myNotesModalTopicFilter : "";
+  openStandaloneNoteSheet(null, prefillSub, prefillTopic);
+};
+
+window.setMyNotesModalSubject = function(subKey) {
+  const next = subKey || "all";
+  if (myNotesModalSubjectFilter !== next) {
+    myNotesModalSubjectFilter = next;
+    myNotesModalTopicFilter = "all";
+  }
+  renderMyNotesWorkspace();
+  const listEl = document.getElementById("notesWsListScroll");
+  if (listEl) listEl.scrollTop = 0;
+};
+
+window.setMyNotesModalTopic = function(topicKey) {
+  myNotesModalTopicFilter = topicKey || "all";
+  renderMyNotesWorkspace(true);
 };
 
 window.setMyNotesModalTag = function(tagKey) {
   myNotesModalTagFilter = tagKey || "all";
-  renderMyNotesModalBody();
+  renderMyNotesWorkspace(true);
 };
 
 window.filterMyNotesModalSearch = function(val) {
   myNotesModalSearchQuery = String(val || "");
-  renderMyNotesModalBody();
+  const mobInp = document.getElementById("inputNotesWsSearchMob");
+  const deskInp = document.getElementById("inputNotesWsSearchDesk");
+  if (mobInp && mobInp !== document.activeElement) mobInp.value = myNotesModalSearchQuery;
+  if (deskInp && deskInp !== document.activeElement) deskInp.value = myNotesModalSearchQuery;
+  const clearDesk = document.getElementById("btnNotesWsDeskClear");
+  if (clearDesk) clearDesk.style.display = myNotesModalSearchQuery.trim() ? "inline-flex" : "none";
+  renderMyNotesWorkspace(true);
 };
 
-function renderMyNotesModalBody() {
-  const modal = document.getElementById("myNotesModal");
-  if (!modal || modal.style.display === "none") return;
+window.clearNotesWsDeskSearch = function() {
+  myNotesModalSearchQuery = "";
+  const deskInp = document.getElementById("inputNotesWsSearchDesk");
+  if (deskInp) {
+    deskInp.value = "";
+    deskInp.focus();
+  }
+  filterMyNotesModalSearch("");
+};
 
-  const allNotes = sortNoteRecords(Array.from(userNotesRecordsMap.values()));
+function renderMyNotesWorkspace(preserveSearchFocus = false) {
+  const container = document.getElementById("notesWorkspaceContainer");
+  if (!container) return;
+
+  const allRecords = Array.from(userNotesRecordsMap.values()).sort((a, b) => {
+    if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
+    return new Date(b.updated_at || 0) - new Date(a.updated_at || 0);
+  });
+
+  const pinnedTotal = allRecords.filter(r => r.is_pinned).length;
+  const subjectCountsMap = new Map();
+  allRecords.forEach(r => {
+    const s = (r.subject || "General Studies").trim();
+    subjectCountsMap.set(s, (subjectCountsMap.get(s) || 0) + 1);
+  });
+  const subjectList = Array.from(subjectCountsMap.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: "base" }));
+
+  // Keep selected subject valid if its last note was deleted
+  if (
+    myNotesModalSubjectFilter !== "all" &&
+    myNotesModalSubjectFilter !== "__pinned__" &&
+    !subjectList.some(([s]) => s.toLowerCase() === myNotesModalSubjectFilter.toLowerCase())
+  ) {
+    myNotesModalSubjectFilter = "all";
+    myNotesModalTopicFilter = "all";
+  }
+
+  const subEl = document.getElementById("notesWsSubtitle");
+  if (subEl) {
+    subEl.innerText = `${allRecords.length} ${allRecords.length === 1 ? "Note" : "Notes"} • ${subjectList.length} ${subjectList.length === 1 ? "Subject" : "Subjects"}`;
+  }
+
+  // 1. Scope by Subject / Pinned
+  const subjectScoped = allRecords.filter(r => {
+    if (myNotesModalSubjectFilter === "all") return true;
+    if (myNotesModalSubjectFilter === "__pinned__") return Boolean(r.is_pinned);
+    return (r.subject || "General Studies").trim().toLowerCase() === myNotesModalSubjectFilter.toLowerCase();
+  });
+
+  // 2. Topic chips (only when a specific subject has > 1 topic)
+  const isSpecificSubject = myNotesModalSubjectFilter !== "all" && myNotesModalSubjectFilter !== "__pinned__";
+  const topicCountsMap = new Map();
+  if (isSpecificSubject) {
+    subjectScoped.forEach(r => {
+      const t = (r.topic || "General Notes").trim();
+      topicCountsMap.set(t, (topicCountsMap.get(t) || 0) + 1);
+    });
+  }
+  const topicList = Array.from(topicCountsMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: "base" }));
+  if (
+    myNotesModalTopicFilter !== "all" &&
+    !topicList.some(([t]) => t.toLowerCase() === myNotesModalTopicFilter.toLowerCase())
+  ) {
+    myNotesModalTopicFilter = "all";
+  }
+
+  // 3. Apply Topic + Tag + Search filters
   const q = myNotesModalSearchQuery.trim().toLowerCase();
-
-  const subCountMap = new Map();
-  allNotes.forEach(n => {
-    const s = (n.subject || "General Studies").trim();
-    subCountMap.set(s, (subCountMap.get(s) || 0) + 1);
-  });
-  const noteSubjects = Array.from(subCountMap.keys()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-
-  const filtered = allNotes.filter(n => {
-    const matchSub = myNotesModalSubjectFilter === "all" || (n.subject || "").toLowerCase() === myNotesModalSubjectFilter.toLowerCase();
-    const matchTag = myNotesModalTagFilter === "all" || n.tag === myNotesModalTagFilter;
-    const hay = `${n.subject} ${n.topic} ${n.title} ${n.note_text} ${n.test_title} ${n.question_preview}`.toLowerCase();
-    return matchSub && matchTag && (!q || hay.includes(q));
+  const filtered = subjectScoped.filter(r => {
+    const matchTopic = !isSpecificSubject || myNotesModalTopicFilter === "all" || (r.topic || "General Notes").trim().toLowerCase() === myNotesModalTopicFilter.toLowerCase();
+    const matchTag = myNotesModalTagFilter === "all" || r.tag === myNotesModalTagFilter;
+    const hay = `${r.title} ${r.note_text} ${r.subject} ${r.topic} ${r.test_title} ${r.question_preview}`.toLowerCase();
+    const matchSearch = !q || hay.includes(q);
+    return matchTopic && matchTag && matchSearch;
   });
 
-  const subChipsHtml = [
-    `<button type="button" class="yt-chip ${myNotesModalSubjectFilter === "all" ? "active" : ""}" onclick="setMyNotesModalSubject('all')">All Subjects (${allNotes.length})</button>`,
-    ...noteSubjects.map(s => {
-      const isAct = myNotesModalSubjectFilter.toLowerCase() === s.toLowerCase();
-      return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setMyNotesModalSubject(decodeURIComponent('${encodeURIComponent(s)}'))">${escapeHtmlText(s)} (${subCountMap.get(s)})</button>`;
+  // 4. Desktop Left Rail HTML
+  const railHtml = `
+    <div class="notes-ws-rail-section">
+      <button type="button" class="notes-rail-item ${myNotesModalSubjectFilter === "all" ? "active" : ""}" onclick="setMyNotesModalSubject('all')">
+        <span class="notes-rail-left">
+          <span class="notes-rail-icon">${noteIconSvg}</span>
+          <span class="notes-rail-name">All Notes</span>
+        </span>
+        <span class="notes-rail-count">${allRecords.length}</span>
+      </button>
+      <button type="button" class="notes-rail-item ${myNotesModalSubjectFilter === "__pinned__" ? "active" : ""}" onclick="setMyNotesModalSubject('__pinned__')">
+        <span class="notes-rail-left">
+          <span class="notes-rail-icon">${pinnedTotal > 0 ? getPinnedRedSvg(13, 1.3) : getPinOutlineSvg(13, false)}</span>
+          <span class="notes-rail-name">Pinned</span>
+        </span>
+        <span class="notes-rail-count">${pinnedTotal}</span>
+      </button>
+    </div>
+    ${subjectList.length > 0 ? `
+      <div class="notes-ws-rail-divider">SUBJECTS (${subjectList.length})</div>
+      <div class="notes-ws-rail-list">
+        ${subjectList.map(([subName, cnt]) => {
+          const isAct = myNotesModalSubjectFilter.toLowerCase() === subName.toLowerCase();
+          const mono = subName.replace(/[^a-zA-Z0-9]/g, "").substring(0, 2).toUpperCase() || "GS";
+          return `
+            <button type="button" class="notes-rail-item ${isAct ? "active" : ""}" onclick="setMyNotesModalSubject(decodeURIComponent('${encodeURIComponent(subName)}'))">
+              <span class="notes-rail-left">
+                <span class="notes-rail-mono">${mono}</span>
+                <span class="notes-rail-name">${escapeHtmlText(subName)}</span>
+              </span>
+              <span class="notes-rail-count">${cnt}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    ` : ""}
+  `;
+
+  // 5. Mobile Horizontal Subject Chips
+  const mobSubChipsHtml = [
+    `<button type="button" class="yt-chip ${myNotesModalSubjectFilter === "all" ? "active" : ""}" onclick="setMyNotesModalSubject('all')">All (${allRecords.length})</button>`,
+    pinnedTotal > 0
+      ? `<button type="button" class="yt-chip ${myNotesModalSubjectFilter === "__pinned__" ? "active" : ""}" onclick="setMyNotesModalSubject('__pinned__')">${getPinnedRedSvg(10, 1.3)}<span>Pinned (${pinnedTotal})</span></button>`
+      : "",
+    ...subjectList.map(([subName, cnt]) => {
+      const isAct = myNotesModalSubjectFilter.toLowerCase() === subName.toLowerCase();
+      return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setMyNotesModalSubject(decodeURIComponent('${encodeURIComponent(subName)}'))">${escapeHtmlText(subName)} (${cnt})</button>`;
+    })
+  ].filter(Boolean).join("");
+
+  // 6. Tag Chips (with live scoped counts)
+  const tagChipsHtml = [
+    `<button type="button" class="yt-chip ${myNotesModalTagFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTag('all')">All Types (${subjectScoped.length})</button>`,
+    ...NOTE_TAGS.map(t => {
+      const cnt = subjectScoped.filter(r => r.tag === t.key).length;
+      return `<button type="button" class="yt-chip ${myNotesModalTagFilter === t.key ? "active" : ""}" onclick="setMyNotesModalTag('${t.key}')">${t.icon}<span>${t.label}${cnt > 0 ? ` (${cnt})` : ""}</span></button>`;
     })
   ].join("");
 
-  const tagChipsHtml = [
-    `<button type="button" class="yt-chip ${myNotesModalTagFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTag('all')">All Types</button>`,
-    ...NOTE_TAGS.map(t => `<button type="button" class="yt-chip ${myNotesModalTagFilter === t.key ? "active" : ""}" onclick="setMyNotesModalTag('${t.key}')">${t.icon}<span>${t.label}</span></button>`)
-  ].join("");
+  // 7. Topic Chips (when a specific subject has > 1 topic)
+  const topicChipsHtml = (isSpecificSubject && topicList.length > 1)
+    ? `<div class="notes-ws-chip-row notes-ws-topic-row">
+        <button type="button" class="yt-chip ${myNotesModalTopicFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTopic('all')">All Topics</button>
+        ${topicList.map(([tName, cnt]) => {
+          const isAct = myNotesModalTopicFilter.toLowerCase() === tName.toLowerCase();
+          return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setMyNotesModalTopic(decodeURIComponent('${encodeURIComponent(tName)}'))">${escapeHtmlText(tName)} (${cnt})</button>`;
+        }).join("")}
+      </div>`
+    : "";
 
-  const modalGroupMode = myNotesModalSubjectFilter === "all" ? "subject" : "topic";
+  // 8. Grouped Notes List HTML
+  const groupMode = isSpecificSubject ? "topic" : "subject";
+  const stageHeading = myNotesModalSubjectFilter === "all"
+    ? "All Notes"
+    : (myNotesModalSubjectFilter === "__pinned__" ? "Pinned Notes" : myNotesModalSubjectFilter);
+
   const listHtml = filtered.length > 0
-    ? buildGroupedNotesStreamHtml(filtered, modalGroupMode)
-    : `<div style="text-align:center; padding:36px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600;">
-
-        ${allNotes.length === 0
-          ? "No notes saved yet. Tap <strong>+ New Note</strong> to add Grammar Rules, Formulas, or tap 📝 on any question!"
-          : "No notes match your search or filter."}
+    ? buildGroupedNotesStreamHtml(filtered, groupMode)
+    : `<div class="notes-ws-empty">
+        <div class="notes-ws-empty-icon">📝</div>
+        <div class="notes-ws-empty-title">${allRecords.length === 0 ? "Your Notebook is Empty" : "No Matching Notes"}</div>
+        <div class="notes-ws-empty-sub">${allRecords.length === 0 ? "Save grammar rules, formulas, or question shortcuts—they'll organize automatically by subject & topic." : "Try clearing a filter or searching with another keyword."}</div>
+        ${allRecords.length === 0 ? `<button type="button" class="btn-primary" style="margin-top:12px;" onclick="openNewNoteFromWorkspace()">+ Create First Note</button>` : ""}
       </div>`;
 
-  let sheet = modal.querySelector(".my-notes-sheet");
-  if (!sheet) {
-    modal.innerHTML = `<div class="my-notes-sheet"></div>`;
-    sheet = modal.querySelector(".my-notes-sheet");
+  // In-place fast update when typing in search or clicking filters (zero flicker, preserves focus)
+  if (preserveSearchFocus && document.getElementById("notesWsListScroll")) {
+    const railEl = document.getElementById("notesWsRail");
+    if (railEl) railEl.innerHTML = railHtml;
+    const headingEl = document.getElementById("notesWsStageTitle");
+    if (headingEl) headingEl.innerText = stageHeading;
+    const countEl = document.getElementById("notesWsStageCount");
+    if (countEl) countEl.innerText = `${filtered.length} ${filtered.length === 1 ? "Note" : "Notes"}`;
+    const mobSubRow = document.getElementById("notesWsMobSubRow");
+    if (mobSubRow) mobSubRow.innerHTML = mobSubChipsHtml;
+    const tagRow = document.getElementById("notesWsTagRow");
+    if (tagRow) tagRow.innerHTML = tagChipsHtml;
+    const topicHost = document.getElementById("notesWsTopicHost");
+    if (topicHost) topicHost.innerHTML = topicChipsHtml;
+    const listScroll = document.getElementById("notesWsListScroll");
+    if (listScroll) listScroll.innerHTML = listHtml;
+    return;
   }
 
-  const existingInput = document.getElementById("inputMyNotesModalSearch");
-  const hadFocus = document.activeElement === existingInput;
-  const cursorPos = existingInput ? existingInput.selectionStart : 0;
-  const defaultSubEnc = encodeURIComponent(myNotesModalSubjectFilter !== "all" ? myNotesModalSubjectFilter : (activeSubject || ""));
+  container.innerHTML = `
+    <div class="notes-ws-layout">
+      <aside class="notes-ws-rail hide-on-mobile" id="notesWsRail">${railHtml}</aside>
+      <section class="notes-ws-stage">
+        <div class="notes-ws-stage-head hide-on-mobile">
+          <div class="notes-ws-stage-title-wrap">
+            <h3 class="notes-ws-stage-title" id="notesWsStageTitle">${escapeHtmlText(stageHeading)}</h3>
+            <span class="notes-ws-stage-count" id="notesWsStageCount">${filtered.length} ${filtered.length === 1 ? "Note" : "Notes"}</span>
+          </div>
+          <div class="yt-filter-search-pill notes-ws-desk-search">
+            ${getSearchIconSvg(15)}
+            <input type="text" id="inputNotesWsSearchDesk" class="yt-filter-search-input" placeholder="Search rules, tricks, topics..." value="${escapeHtmlText(myNotesModalSearchQuery)}" oninput="filterMyNotesModalSearch(this.value)" />
+            <button type="button" class="btn-yt-filter-clear" id="btnNotesWsDeskClear" style="display:${myNotesModalSearchQuery.trim() ? "inline-flex" : "none"};" onclick="clearNotesWsDeskSearch()" title="Clear">✕</button>
+          </div>
+        </div>
 
-  sheet.innerHTML = `
-    <div class="bottom-sheet-drag-handle hide-on-desktop" onclick="closeMyNotesModal()"></div>
-    <div class="my-notes-header">
-      <div class="audit-title-group">
-        <h4 class="audit-card-title">📝 My Notes & Rules</h4>
-        <span class="audit-count-pill ${allNotes.length === 0 ? "is-zero" : ""}" style="background:var(--mode-read-bg); color:var(--mode-read-color); border-color:var(--mode-read-border);">${allNotes.length} SAVED</span>
-      </div>
-      <div style="display:flex; align-items:center; gap:8px;">
-        <button type="button" class="btn-primary" style="height:30px; padding:0 12px; font-size:11.5px; border-radius:8px;" onclick="openStandaloneNoteSheet(null, decodeURIComponent('${defaultSubEnc}'), '')">+ New Note</button>
-        <button type="button" class="btn-close-sheet" onclick="closeMyNotesModal()">✕</button>
-      </div>
+        <div class="notes-ws-filters-dock">
+          <div class="notes-ws-chip-row hide-on-desktop" id="notesWsMobSubRow">${mobSubChipsHtml}</div>
+          <div class="notes-ws-chip-row" id="notesWsTagRow">${tagChipsHtml}</div>
+          <div id="notesWsTopicHost">${topicChipsHtml}</div>
+        </div>
+
+        <div class="notes-ws-list-scroll" id="notesWsListScroll">${listHtml}</div>
+      </section>
     </div>
-    <div class="my-notes-controls">
-      <input type="text" id="inputMyNotesModalSearch" class="audit-search-input" placeholder="Search rules, tricks, formulas, topics..." value="${escapeHtmlText(myNotesModalSearchQuery)}" oninput="filterMyNotesModalSearch(this.value)" />
-      <div class="audit-filter-chips">${subChipsHtml}</div>
-      <div class="audit-filter-chips">${tagChipsHtml}</div>
-    </div>
-    <div class="my-notes-list-body">${listHtml}</div>
   `;
-
-  if (hadFocus) {
-    const newInp = document.getElementById("inputMyNotesModalSearch");
-    if (newInp) {
-      newInp.focus();
-      try { newInp.setSelectionRange(cursorPos, cursorPos); } catch (e) {}
-    }
-  }
 }
+
 
 window.togglePinNoteById = async function(encodedId) {
   const qIdStr = decodeURIComponent(encodedId || "");
