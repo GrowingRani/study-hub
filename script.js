@@ -268,7 +268,14 @@ let activeSortSheetScope = "dashboard";
 let userFlaggedQuestions = [];
 let activeFlagTarget = null;
 let userQuestionNotesMap = new Map();
+let userNotesRecordsMap = new Map();
 let activeNoteTarget = null;
+let activeNotesTagFilter = "all";
+let activeNotesTopicFilter = "all";
+let activeNotesSearchQuery = "";
+let myNotesModalSubjectFilter = "all";
+let myNotesModalTagFilter = "all";
+let myNotesModalSearchQuery = "";
 let auditQueueFilter = "all";
 let auditQueueSearchQuery = "";
 let pendingVerifyQuestionId = null;
@@ -416,7 +423,7 @@ function syncSubtopicPinVisualInPlace(subName, topicName, isNowPinned) {
   const topicRows = [];
   rows.forEach(row => {
     const enc = row.getAttribute("data-topic-enc");
-    if (enc === "__vault__" || enc === "__starred__") return;
+    if (enc === "__vault__" || enc === "__starred__" || enc === "__notes__") return;
     topicRows.push(row);
     if (enc === encodedTarget) {
       const thumbCover = row.querySelector(".yt-thumb-cover");
@@ -901,7 +908,7 @@ function initGlobalLongPress() {
     } else {
       const topicRow = target.closest(".yt-lib-rail .yt-folder-row[data-topic-enc]");
       const encoded = topicRow?.getAttribute("data-topic-enc");
-      if (encoded && encoded !== "__vault__" && encoded !== "__starred__" && activeSubject) {
+      if (encoded && encoded !== "__vault__" && encoded !== "__starred__" && encoded !== "__notes__" && activeSubject) {
         const topicName = decodeURIComponent(encoded);
         pinAction = () => window.togglePinSubtopic(activeSubject, topicName);
       }
@@ -1173,7 +1180,8 @@ const OVERLAYS = [
     { id: 'questionFlagBottomSheetOverlay', action: closeQuestionFlagSheet },
     { id: 'questionNoteBottomSheetOverlay', action: closeQuestionNoteSheet },
     { id: 'auditQueueModal', action: closeAuditQueueModal },
-    { id: 'customMockModal', action: closeCustomMockModal }
+    { id: 'customMockModal', action: closeCustomMockModal },
+    { id: 'myNotesModal', action: closeMyNotesModal }
   ];
   for (const item of OVERLAYS) {
     if (isVisible(item.id)) {
@@ -1704,9 +1712,8 @@ function setupMobileFilterSwipeGestures() {
 }
 
 function initBottomSheetSwipeDismiss() {
-  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .tcs-side-panel";
-  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header";
-
+  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .my-notes-sheet, .tcs-side-panel";
+  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header, .my-notes-header";
   let activeCtx = null;
   let startX = 0, startY = 0, startTime = 0, currentDy = 0;
   let gestureState = null; // null | "drag" | "ignore"
@@ -1746,11 +1753,17 @@ function initBottomSheetSwipeDismiss() {
       if (!modal || modal.style.display === "none") return null;
       return { sheet, closeFn: closeCustomMockModal };
     }
-    if (sheet.classList.contains("audit-queue-sheet")) {
+        if (sheet.classList.contains("audit-queue-sheet")) {
       const modal = document.getElementById("auditQueueModal");
       if (!modal || modal.style.display === "none") return null;
       return { sheet, closeFn: closeAuditQueueModal };
     }
+    if (sheet.classList.contains("my-notes-sheet")) {
+      const modal = document.getElementById("myNotesModal");
+      if (!modal || modal.style.display === "none") return null;
+      return { sheet, closeFn: closeMyNotesModal };
+    }
+
     if (sheet.classList.contains("tcs-side-panel")) {
       if (!sheet.classList.contains("open")) return null;
       return {
@@ -3383,8 +3396,7 @@ async function mountDashboard(isInitialLoad = false) {
     userPlaylistItems = appStorage.getJSON("cache_playlist_items_" + roll, userPlaylistItems);
     userStarredQuestions = appStorage.getJSON("cache_starred_questions_" + roll, userStarredQuestions);
     userStarredQuestionIdSet = new Set((userStarredQuestions || []).map(s => String(s.question_id)));
-    const cachedNotesObj = appStorage.getJSON("cache_question_notes_" + roll, {});
-    userQuestionNotesMap = new Map(Object.entries(cachedNotesObj || {}));
+    hydrateLocalNotesFromCache(roll);
     catalogData = appStorage.getJSON("cache_catalog_data", catalogData);
     rebuildDataIndexes();
   }
@@ -6492,6 +6504,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
             <input type="text" id="hubSubjectSearchInput" class="hub-search-input" placeholder="Search subjects, topics, or sets..." value="${hubSubjectSearchQuery.replace(/"/g, "&quot;")}" oninput="filterHubSubjects(this.value)" />
             <button type="button" class="btn-hub-search-clear" id="btnHubSearchClear" style="display:${hubSubjectSearchQuery.trim() ? "inline-flex" : "none"};" onclick="clearHubSubjectSearch()" title="Clear">✕</button>
           </div>
+          <button type="button" class="btn-my-notes-trigger" onclick="openMyNotesModal()" title="Open All Subject Notes & Rules">${noteIconSvg}<span>Notes</span><span id="hubMyNotesCount" class="notes-hub-count-badge" style="display:${userNotesRecordsMap.size > 0 ? "inline-flex" : "none"};">${userNotesRecordsMap.size}</span></button>
           <button type="button" class="btn-custom-mock-trigger" onclick="openCustomMockModal()" title="Build Multi-Subject Mock Paper"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg><span>Custom Mock</span></button>
           <div class="hub-view-switcher" role="group" aria-label="Subject View Mode">
             <button type="button" id="btnHubViewCompact" class="btn-hub-view ${viewMode === "compact" ? "active" : ""}" onclick="setSubjectHubViewMode('compact')" title="Compact List View">${listIconSvg}</button>
@@ -6805,7 +6818,10 @@ window.setLibStageFilter = function(filterKey) {
 
 window.toggleLibTopicSearch = (openState) => toggleStageSearchByScope("library", openState);
 window.clearDeskLibTopicSearch = () => clearDeskStageSearchByScope("library");
-window.filterLibTopicStageSets = (rawQuery) => filterStageSetsByScope("library", rawQuery);
+window.filterLibTopicStageSets = (rawQuery) => {
+  if (activeLibTopicKey === "__notes__") return filterSubjectNotesSearch(rawQuery);
+  return filterStageSetsByScope("library", rawQuery);
+};
 
 window.startNextInLibTopic = function(topicKey) {
   if (topicKey === "__vault__") {
@@ -6839,6 +6855,9 @@ window.drillDownToSubject = function(subName, pushHistory = true) {
   activeSubject = (subName || "General Studies").trim();
   activeLibTopicKey = null;
   activeStarredTopicFilter = "all";
+  activeNotesTagFilter = "all";
+  activeNotesTopicFilter = "all";
+  activeNotesSearchQuery = "";
   isMobileLibTopicOpen = false;
   libStageFilter = "all";
   libStageSort = "default";
@@ -7002,14 +7021,17 @@ function renderTopicSets() {
   const hasVault = !librarySelectionMode && (tel.inReviewCount > 0 || tel.clearedCount > 0);
   const starTel = !librarySelectionMode ? getStarredTelemetry(activeSubject, activeStarredTopicFilter) : { totalCount: 0, filteredCount: 0, topicCounts: [] };
   const hasStarredVault = !librarySelectionMode && starTel.totalCount > 0;
+  const hasNotesVault = !librarySelectionMode;
+  const subNotesTel = hasNotesVault ? getSubjectNotesTelemetry(activeSubject) : { allNotes: [], totalCount: 0, ruleCount: 0, qNoteCount: 0, topicCounts: [] };
   const validKeys = [
     ...(hasVault ? ["__vault__"] : []),
     ...(hasStarredVault ? ["__starred__"] : []),
+    ...(hasNotesVault ? ["__notes__"] : []),
     ...topicEntries.map(t => t.topicName)
   ];
 
   if (!validKeys.includes(activeLibTopicKey)) {
-    activeLibTopicKey = hasVault ? "__vault__" : (hasStarredVault ? "__starred__" : (topicEntries[0]?.topicName || null));
+    activeLibTopicKey = hasVault ? "__vault__" : (hasStarredVault ? "__starred__" : (topicEntries[0]?.topicName || (hasNotesVault ? "__notes__" : null)));
   }
 
   let vaultRowHtml = "";
@@ -7055,6 +7077,30 @@ function renderTopicSets() {
         <div class="yt-folder-info">
           <div class="yt-folder-name">${activeSubject} Starred Vault</div>
           <div class="yt-folder-meta">${starTel.totalCount} Starred (${totalStarChunks} ${totalStarChunks > 1 ? "Sets" : "Set"})</div>
+        </div>
+      </div>
+    `;
+  }
+
+  let notesVaultRowHtml = "";
+  if (hasNotesVault) {
+    const isActive = activeLibTopicKey === "__notes__";
+    const notesMetaText = subNotesTel.totalCount > 0
+      ? `${subNotesTel.totalCount} ${subNotesTel.totalCount === 1 ? "Note" : "Notes"} • Rules & Tricks`
+      : `Add Grammar Rules & Tricks`;
+    notesVaultRowHtml = `
+      <div class="yt-folder-row theme-notes notes-folder-row ${isActive ? "active-yt-playlist" : ""}" data-topic-enc="__notes__" onclick="handleLibFolderRowClick(this)">
+        <div class="yt-thumb-stack">
+          <div class="yt-stack-tab-1"></div>
+          <div class="yt-stack-tab-2"></div>
+          <div class="yt-thumb-cover">
+            <span>📝</span>
+            <span class="yt-thumb-badge">${subNotesTel.totalCount} ${subNotesTel.totalCount === 1 ? "note" : "notes"}</span>
+          </div>
+        </div>
+        <div class="yt-folder-info">
+          <div class="yt-folder-name">${activeSubject} Notes</div>
+          <div class="yt-folder-meta">${notesMetaText}</div>
         </div>
       </div>
     `;
@@ -7241,6 +7287,8 @@ function renderTopicSets() {
         ${starTilesHtml}
       </div>
     `;
+  } else if (activeLibTopicKey === "__notes__" && hasNotesVault) {
+    stageContentHtml = buildSubjectNotesStageHtml(activeSubject, stageTopBarHtml);
   } else {
     const activeTopic = topicEntries.find(t => t.topicName === activeLibTopicKey) || topicEntries[0];
     if (activeTopic) {
@@ -7342,6 +7390,7 @@ function renderTopicSets() {
         <div class="yt-folder-list">
           ${vaultRowHtml}
           ${starredVaultRowHtml}
+          ${notesVaultRowHtml}
           ${topicRowsHtml}
         </div>
       </aside>
@@ -10763,6 +10812,94 @@ function escapeHtmlText(str) {
     .replace(/"/g, "&quot;");
 }
 
+// ==========================================================================
+// UNIFIED PERSONAL NOTES & RULES ENGINE (QUESTION-LINKED + STANDALONE)
+// ==========================================================================
+const NOTE_TAGS = [
+  {
+    key: "rule",
+    label: "Rule",
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>`
+  },
+  {
+    key: "trick",
+    label: "Trick",
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>`
+  },
+  {
+    key: "trap",
+    label: "Trap",
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`
+  },
+  {
+    key: "fact",
+    label: "Fact",
+    icon: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`
+  }
+];
+
+function getNoteTagBadgeHtml(tagKey) {
+  const found = NOTE_TAGS.find(t => t.key === String(tagKey || "").toLowerCase());
+  if (found) return `${found.icon}<span>${found.label}</span>`;
+  return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>Note</span>`;
+}
+
+function formatNoteRichText(raw) {
+  const safe = escapeHtmlText(raw || "");
+  return safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+
+function normalizeNoteRecord(raw = {}) {
+  const qIdStr = String(raw.question_id || "").trim();
+  const noteText = String(raw.note_text || "").trim();
+  const inferredType = raw.note_type || (qIdStr.startsWith("note_") ? "standalone" : "question");
+  return {
+    question_id: qIdStr,
+    note_type: inferredType === "standalone" ? "standalone" : "question",
+    subject: String(raw.subject || "General Studies").trim() || "General Studies",
+    topic: String(raw.topic || (inferredType === "standalone" ? "General Notes" : "Question Notes")).trim(),
+    title: String(raw.title || "").trim(),
+    tag: String(raw.tag || "").trim().toLowerCase(),
+    is_pinned: Boolean(raw.is_pinned),
+    note_text: noteText,
+    test_id: String(raw.test_id || ""),
+    test_title: String(raw.test_title || ""),
+    question_number: Number(raw.question_number) || 0,
+    question_preview: String(raw.question_preview || "").trim(),
+    updated_at: raw.updated_at || new Date().toISOString()
+  };
+}
+
+function hydrateLocalNotesFromCache(roll) {
+  if (!roll) return;
+  const richArr = appStorage.getJSON("cache_question_notes_rich_" + roll, null);
+  userNotesRecordsMap = new Map();
+  userQuestionNotesMap = new Map();
+
+  if (Array.isArray(richArr) && richArr.length > 0) {
+    richArr.forEach(item => {
+      const rec = normalizeNoteRecord(item);
+      if (rec.question_id && rec.note_text) {
+        userNotesRecordsMap.set(rec.question_id, rec);
+        if (rec.note_type !== "standalone") {
+          userQuestionNotesMap.set(rec.question_id, rec.note_text);
+        }
+      }
+    });
+  } else {
+    const legacyObj = appStorage.getJSON("cache_question_notes_" + roll, {});
+    Object.entries(legacyObj || {}).forEach(([qId, txt]) => {
+      const clean = String(txt || "").trim();
+      if (!qId || !clean) return;
+      const rec = normalizeNoteRecord({ question_id: qId, note_text: clean });
+      userNotesRecordsMap.set(rec.question_id, rec);
+      if (rec.note_type !== "standalone") {
+        userQuestionNotesMap.set(rec.question_id, clean);
+      }
+    });
+  }
+}
+
 function getQuestionNote(qId) {
   if (!qId) return "";
   return userQuestionNotesMap.get(String(qId)) || "";
@@ -10770,7 +10907,14 @@ function getQuestionNote(qId) {
 
 function persistQuestionNotesCache() {
   if (!currentCandidate?.roll_number) return;
-  appStorage.setJSON("cache_question_notes_" + currentCandidate.roll_number, Object.fromEntries(userQuestionNotesMap));
+  const roll = currentCandidate.roll_number;
+  appStorage.setJSON("cache_question_notes_" + roll, Object.fromEntries(userQuestionNotesMap));
+  appStorage.setJSON("cache_question_notes_rich_" + roll, Array.from(userNotesRecordsMap.values()));
+  const hubBadge = document.getElementById("hubMyNotesCount");
+  if (hubBadge) {
+    hubBadge.innerText = String(userNotesRecordsMap.size);
+    hubBadge.style.display = userNotesRecordsMap.size > 0 ? "inline-flex" : "none";
+  }
 }
 
 function queuePendingNoteOp(roll, qIdStr, opPayload) {
@@ -10791,6 +10935,44 @@ function clearPendingNoteOp(roll, qIdStr) {
   }
 }
 
+async function upsertNoteRecordToCloud(roll, rec) {
+  const fullPayload = {
+    student_roll: roll,
+    question_id: rec.question_id,
+    note_text: rec.note_text,
+    note_type: rec.note_type,
+    subject: rec.subject,
+    topic: rec.topic,
+    title: rec.title,
+    tag: rec.tag,
+    is_pinned: Boolean(rec.is_pinned),
+    test_id: rec.test_id,
+    test_title: rec.test_title,
+    question_number: rec.question_number,
+    question_preview: rec.question_preview,
+    updated_at: rec.updated_at || new Date().toISOString()
+  };
+
+  const { error } = await supabaseClient
+    .from("question_notes")
+    .upsert(fullPayload, { onConflict: "student_roll,question_id" });
+
+  if (error) {
+    // Graceful fallback if new columns haven't been added via SQL yet
+    const isColMissing = /column .* does not exist/i.test(error.message || "");
+    if (!isColMissing) throw error;
+    const { error: fallbackErr } = await supabaseClient
+      .from("question_notes")
+      .upsert({
+        student_roll: roll,
+        question_id: rec.question_id,
+        note_text: rec.note_text,
+        updated_at: fullPayload.updated_at
+      }, { onConflict: "student_roll,question_id" });
+    if (fallbackErr) throw fallbackErr;
+  }
+}
+
 async function flushPendingQuestionNotes(roll) {
   if (!roll) return;
   const key = "pending_note_sync_" + roll;
@@ -10808,15 +10990,8 @@ async function flushPendingQuestionNotes(roll) {
           .eq("question_id", qIdStr);
         if (!error) clearPendingNoteOp(roll, qIdStr);
       } else if (item.action === "upsert" && item.note_text) {
-        const { error } = await supabaseClient
-          .from("question_notes")
-          .upsert({
-            student_roll: roll,
-            question_id: qIdStr,
-            note_text: item.note_text,
-            updated_at: item.updated_at || new Date().toISOString()
-          }, { onConflict: "student_roll,question_id" });
-        if (!error) clearPendingNoteOp(roll, qIdStr);
+        await upsertNoteRecordToCloud(roll, normalizeNoteRecord({ ...item, question_id: qIdStr }));
+        clearPendingNoteOp(roll, qIdStr);
       }
     } catch (e) {
       break;
@@ -10827,28 +11002,56 @@ async function flushPendingQuestionNotes(roll) {
 async function fetchUserQuestionNotes() {
   if (!currentCandidate?.roll_number) return userQuestionNotesMap;
   const roll = currentCandidate.roll_number;
-  const cachedObj = appStorage.getJSON("cache_question_notes_" + roll, {});
-  userQuestionNotesMap = new Map(Object.entries(cachedObj || {}));
+  hydrateLocalNotesFromCache(roll);
 
   try {
     await flushPendingQuestionNotes(roll);
     const { data, error } = await supabaseClient
       .from("question_notes")
-      .select("question_id, note_text")
-      .eq("student_roll", roll);
+      .select("*")
+      .eq("student_roll", roll)
+      .order("updated_at", { ascending: false });
+
     if (!error && Array.isArray(data)) {
-      userQuestionNotesMap = new Map(
-        data
-          .filter(r => r.question_id && String(r.note_text || "").trim())
-          .map(r => [String(r.question_id), String(r.note_text).trim()])
-      );
+      const prevMap = new Map(userNotesRecordsMap);
+      userNotesRecordsMap = new Map();
+      userQuestionNotesMap = new Map();
+
+      data.forEach(row => {
+        if (!row.question_id || !String(row.note_text || "").trim()) return;
+        const prev = prevMap.get(String(row.question_id));
+        const merged = normalizeNoteRecord({
+          ...(prev || {}),
+          ...row,
+          note_text: String(row.note_text).trim()
+        });
+        userNotesRecordsMap.set(merged.question_id, merged);
+        if (merged.note_type !== "standalone") {
+          userQuestionNotesMap.set(merged.question_id, merged.note_text);
+        }
+      });
+
       persistQuestionNotesCache();
+      refreshVisibleNotesSurfaces();
     }
   } catch (err) {
     console.warn("Question notes sync skipped:", err.message);
   }
   return userQuestionNotesMap;
 }
+
+function refreshVisibleNotesSurfaces() {
+  if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
+    if (!(activeLibTopicKey === "__notes__" && syncSubjectNotesStageInPlace(activeSubject))) {
+      renderTopicSets();
+    }
+  }
+  const modal = document.getElementById("myNotesModal");
+  if (modal && modal.style.display === "flex") {
+    renderMyNotesModalBody();
+  }
+}
+
 
 function syncQuestionNoteVisuals(qId, noteText) {
   const qIdStr = String(qId);
@@ -10869,7 +11072,6 @@ function syncQuestionNoteVisuals(qId, noteText) {
     box.style.display = (hasNote && !isQuizUnrevealed) ? "block" : "none";
   });
 
-  // In-place update on 3D Flashcard back face (zero re-flip animation)
   const fcScroll = document.querySelector(`.flashcard-content-scroll[data-fc-scroll-qid="${qIdStr}"]`);
   if (fcScroll) {
     const existingStrip = fcScroll.querySelector(".fc-note-strip");
@@ -10895,13 +11097,406 @@ function syncQuestionNoteVisuals(qId, noteText) {
   }
 }
 
+function sortNoteRecords(list) {
+  return [...(list || [])].sort((a, b) => {
+    if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
+    return new Date(b.updated_at || 0) - new Date(a.updated_at || 0);
+  });
+}
+
+function getSubjectNotesTelemetry(subName) {
+  const cleanSub = (subName || activeSubject || "").trim().toLowerCase();
+  const allNotes = sortNoteRecords(
+    Array.from(userNotesRecordsMap.values()).filter(
+      n => (n.subject || "General Studies").trim().toLowerCase() === cleanSub
+    )
+  );
+  const topicMap = new Map();
+  let ruleCount = 0;
+  let qNoteCount = 0;
+  allNotes.forEach(n => {
+    const tName = (n.topic || "General Notes").trim();
+    topicMap.set(tName, (topicMap.get(tName) || 0) + 1);
+    if (n.note_type === "standalone") ruleCount++;
+    else qNoteCount++;
+  });
+  const topicCounts = Array.from(topicMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: "base" }))
+    .map(([topic, count]) => ({ topic, count }));
+
+  return { allNotes, totalCount: allNotes.length, ruleCount, qNoteCount, topicCounts };
+}
+
+function buildNoteVaultCardHtml(rec, showSubjectBadge = false) {
+  const idSafe = encodeURIComponent(rec.question_id);
+  const tagCls = rec.tag ? `tag-${rec.tag}` : "";
+  const isPinned = Boolean(rec.is_pinned);
+  const isStandalone = rec.note_type === "standalone";
+  const dateStr = rec.updated_at
+    ? new Date(rec.updated_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })
+    : "";
+  const topicLabel = showSubjectBadge
+    ? `${rec.subject} › ${rec.topic}`
+    : (rec.topic || "General Notes");
+
+  const originText = isStandalone
+    ? `Concept / Rule • ${dateStr}`
+    : `${rec.test_title ? `${rec.test_title}${rec.question_number ? ` • Q.${rec.question_number}` : ""}` : `Linked Q #${rec.question_id}`}`;
+
+  const trashSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
+
+  return `
+    <div class="note-vault-card ${tagCls} ${isPinned ? "is-pinned-note" : ""}" onclick="if(!event.target.closest('button')) openEditNoteById('${idSafe}')">
+      <div class="note-card-top">
+        <div class="note-card-badges">
+          <span class="note-tag-pill ${tagCls}">${getNoteTagBadgeHtml(rec.tag)}</span>
+          <span class="note-topic-pill" title="${escapeHtmlText(topicLabel)}">${escapeHtmlText(topicLabel)}</span>
+        </div>
+        <div class="note-card-actions">
+          <button type="button" class="btn-note-card-icon ${isPinned ? "pinned" : ""}" onclick="event.stopPropagation(); togglePinNoteById('${idSafe}')" title="${isPinned ? "Unpin Note" : "Pin Note to Top"}">${isPinned ? getPinnedRedSvg(12, 1.3) : getPinOutlineSvg(13, false)}</button>
+          <button type="button" class="btn-note-card-icon danger" onclick="event.stopPropagation(); deleteQuestionNote(decodeURIComponent('${idSafe}'))" title="Delete Note">${trashSvg}</button>
+        </div>
+      </div>
+      ${rec.title ? `<div class="note-card-title">${escapeHtmlText(rec.title)}</div>` : ""}
+      <div class="note-card-body">${formatNoteRichText(rec.note_text)}</div>
+      <div class="note-card-footer">
+        <span class="note-card-origin" title="${escapeHtmlText(originText)}">${escapeHtmlText(originText)}</span>
+        ${!isStandalone
+          ? `<button type="button" class="btn-note-view-q" onclick="event.stopPropagation(); viewNoteQuestion('${idSafe}')">↗ View Q</button>`
+          : `<span style="font-size:10px; font-weight:700; color:var(--tcs-blue-accent);">Tap to Edit</span>`}
+      </div>
+    </div>
+  `;
+}
+
+function compileSubjectNotesViewData(subName) {
+  const tel = getSubjectNotesTelemetry(subName);
+  const q = activeNotesSearchQuery.trim().toLowerCase();
+
+  const filtered = tel.allNotes.filter(n => {
+    const matchTag = activeNotesTagFilter === "all" || n.tag === activeNotesTagFilter;
+    const matchTopic = activeNotesTopicFilter === "all" || (n.topic || "").toLowerCase() === activeNotesTopicFilter.toLowerCase();
+    const hay = `${n.title} ${n.note_text} ${n.topic} ${n.test_title} ${n.question_preview}`.toLowerCase();
+    const matchSearch = !q || hay.includes(q);
+    return matchTag && matchTopic && matchSearch;
+  });
+
+  const tagChipsHtml = [
+    `<button type="button" class="yt-chip ${activeNotesTagFilter === "all" ? "active" : ""}" onclick="setSubjectNotesTagFilter('all')">All (${tel.totalCount})</button>`,
+    ...NOTE_TAGS.map(t => {
+      const cnt = tel.allNotes.filter(n => n.tag === t.key).length;
+      return `<button type="button" class="yt-chip ${activeNotesTagFilter === t.key ? "active" : ""}" onclick="setSubjectNotesTagFilter('${t.key}')">${t.icon}<span>${t.label}${cnt > 0 ? ` (${cnt})` : ""}</span></button>`;
+    })
+  ].join("");
+
+  const topicChipsHtml = tel.topicCounts.length > 1
+    ? `<button type="button" class="yt-chip ${activeNotesTopicFilter === "all" ? "active" : ""}" onclick="setSubjectNotesTopicFilter('all')">All Topics</button>` +
+      tel.topicCounts.map(tc => {
+        const isAct = activeNotesTopicFilter.toLowerCase() === tc.topic.toLowerCase();
+        return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setSubjectNotesTopicFilter(decodeURIComponent('${encodeURIComponent(tc.topic)}'))">${escapeHtmlText(tc.topic)} (${tc.count})</button>`;
+      }).join("")
+    : "";
+
+  const cardsHtml = filtered.length > 0
+    ? `<div class="notes-cards-grid">${filtered.map(rec => buildNoteVaultCardHtml(rec, false)).join("")}</div>`
+    : `<div style="text-align:center; padding:34px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600;">
+        ${tel.totalCount === 0
+          ? `No notes in <strong>${escapeHtmlText(subName)}</strong> yet. Tap <strong>+ New Note</strong> to add grammar rules, formulas, or shortcuts!`
+          : `No notes match this filter.`}
+      </div>`;
+
+  return { tel, tagChipsHtml, topicChipsHtml, cardsHtml };
+}
+
+function buildSubjectNotesStageHtml(subName, stageTopBarHtml) {
+  const { tel, tagChipsHtml, topicChipsHtml, cardsHtml } = compileSubjectNotesViewData(subName);
+  const safeSubEnc = encodeURIComponent(subName);
+  const searchSvg = getSearchIconSvg(15);
+
+  return `
+    ${stageTopBarHtml}
+    <div class="yt-watchlater-hero hero-notes">
+      <div class="yt-stage-hero-left">
+        <div class="yt-hero-artwork" style="background:linear-gradient(135deg, #065f46, #10b981);">📝</div>
+        <div class="yt-stage-title-stack">
+          <span class="yt-stage-eyebrow">PERSONAL CHEAT-SHEET</span>
+          <h3 class="yt-stage-title">${escapeHtmlText(subName)} Notes</h3>
+          <span class="yt-stage-sub" id="subjectNotesHeroSub">${tel.totalCount} Total • ${tel.ruleCount} Rules • ${tel.qNoteCount} Q-Tricks</span>
+        </div>
+      </div>
+      <div class="yt-stage-actions">
+        <button type="button" class="btn-yt-play-all" onclick="openStandaloneNoteSheet(null, decodeURIComponent('${safeSubEnc}'), '')">+ New Note</button>
+      </div>
+    </div>
+    <div class="yt-stage-filter-bar" style="flex-direction:column; align-items:stretch; gap:8px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <div class="yt-stage-filter-chips" id="subjectNotesTagChips">${tagChipsHtml}</div>
+        <div class="yt-filter-search-pill">
+          ${searchSvg}
+          <input type="text" id="inputSubNotesSearch" class="yt-filter-search-input" placeholder="Search notes..." value="${escapeHtmlText(activeNotesSearchQuery)}" oninput="filterSubjectNotesSearch(this.value)" />
+          <button type="button" id="btnSubNotesSearchClear" class="btn-yt-filter-clear" style="display:${activeNotesSearchQuery ? "inline-flex" : "none"};" onclick="clearSubjectNotesSearch()" title="Clear">✕</button>
+        </div>
+      </div>
+      <div class="yt-stage-filter-chips" id="subjectNotesTopicChips" style="margin-top:2px; display:${topicChipsHtml ? "flex" : "none"};">${topicChipsHtml}</div>
+    </div>
+    <div id="subjectNotesCardsHost">${cardsHtml}</div>
+  `;
+}
+
+function syncSubjectNotesStageInPlace(subName) {
+  const cardsHost = document.getElementById("subjectNotesCardsHost");
+  if (!cardsHost) return false;
+
+  const { tel, tagChipsHtml, topicChipsHtml, cardsHtml } = compileSubjectNotesViewData(subName);
+  const heroSub = document.getElementById("subjectNotesHeroSub");
+  const tagEl = document.getElementById("subjectNotesTagChips");
+  const topicEl = document.getElementById("subjectNotesTopicChips");
+  const clearBtn = document.getElementById("btnSubNotesSearchClear");
+
+  if (heroSub) heroSub.innerText = `${tel.totalCount} Total • ${tel.ruleCount} Rules • ${tel.qNoteCount} Q-Tricks`;
+  if (tagEl) tagEl.innerHTML = tagChipsHtml;
+  if (topicEl) {
+    topicEl.innerHTML = topicChipsHtml;
+    topicEl.style.display = topicChipsHtml ? "flex" : "none";
+  }
+  if (clearBtn) clearBtn.style.display = activeNotesSearchQuery ? "inline-flex" : "none";
+  cardsHost.innerHTML = cardsHtml;
+
+  // Keep left rail Notes folder badge in sync without rebuilding rail
+  const railRow = document.querySelector(".yt-lib-rail .notes-folder-row");
+  if (railRow) {
+    const badge = railRow.querySelector(".yt-thumb-badge");
+    const meta = railRow.querySelector(".yt-folder-meta");
+    if (badge) badge.innerText = `${tel.totalCount} ${tel.totalCount === 1 ? "note" : "notes"}`;
+    if (meta) {
+      meta.innerText = tel.totalCount > 0
+        ? `${tel.totalCount} ${tel.totalCount === 1 ? "Note" : "Notes"} • Rules & Tricks`
+        : "Add Grammar Rules & Tricks";
+    }
+  }
+  return true;
+}
+
+window.setSubjectNotesTagFilter = function(tagKey) {
+  activeNotesTagFilter = tagKey || "all";
+  if (!syncSubjectNotesStageInPlace(activeSubject)) renderTopicSets();
+};
+
+window.setSubjectNotesTopicFilter = function(topicName) {
+  activeNotesTopicFilter = topicName || "all";
+  if (!syncSubjectNotesStageInPlace(activeSubject)) renderTopicSets();
+};
+
+window.filterSubjectNotesSearch = function(val) {
+  activeNotesSearchQuery = String(val || "");
+  if (!syncSubjectNotesStageInPlace(activeSubject)) renderTopicSets();
+};
+
+window.clearSubjectNotesSearch = function() {
+  const inp = document.getElementById("inputSubNotesSearch");
+  if (inp) {
+    inp.value = "";
+    inp.focus();
+  }
+  filterSubjectNotesSearch("");
+};
+
+// 📚 CROSS-SUBJECT MY NOTES MODAL (LAUNCHED FROM LIBRARY HUB)
+window.openMyNotesModal = function() {
+  myNotesModalSubjectFilter = "all";
+  myNotesModalTagFilter = "all";
+  myNotesModalSearchQuery = "";
+
+  let modal = document.getElementById("myNotesModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "myNotesModal";
+    modal.className = "tcs-modal-overlay";
+    modal.style.zIndex = "3240";
+    modal.onclick = (e) => { if (e.target === modal) closeMyNotesModal(); };
+    document.body.appendChild(modal);
+  }
+  modal.style.setProperty("display", "flex", "important");
+  modal.style.pointerEvents = "auto";
+  renderMyNotesModalBody();
+};
+
+window.closeMyNotesModal = () => toggleModalDOM("myNotesModal", false);
+
+window.setMyNotesModalSubject = function(subName) {
+  myNotesModalSubjectFilter = subName || "all";
+  renderMyNotesModalBody();
+};
+
+window.setMyNotesModalTag = function(tagKey) {
+  myNotesModalTagFilter = tagKey || "all";
+  renderMyNotesModalBody();
+};
+
+window.filterMyNotesModalSearch = function(val) {
+  myNotesModalSearchQuery = String(val || "");
+  renderMyNotesModalBody();
+};
+
+function renderMyNotesModalBody() {
+  const modal = document.getElementById("myNotesModal");
+  if (!modal || modal.style.display === "none") return;
+
+  const allNotes = sortNoteRecords(Array.from(userNotesRecordsMap.values()));
+  const q = myNotesModalSearchQuery.trim().toLowerCase();
+
+  const subCountMap = new Map();
+  allNotes.forEach(n => {
+    const s = (n.subject || "General Studies").trim();
+    subCountMap.set(s, (subCountMap.get(s) || 0) + 1);
+  });
+  const noteSubjects = Array.from(subCountMap.keys()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+
+  const filtered = allNotes.filter(n => {
+    const matchSub = myNotesModalSubjectFilter === "all" || (n.subject || "").toLowerCase() === myNotesModalSubjectFilter.toLowerCase();
+    const matchTag = myNotesModalTagFilter === "all" || n.tag === myNotesModalTagFilter;
+    const hay = `${n.subject} ${n.topic} ${n.title} ${n.note_text} ${n.test_title} ${n.question_preview}`.toLowerCase();
+    return matchSub && matchTag && (!q || hay.includes(q));
+  });
+
+  const subChipsHtml = [
+    `<button type="button" class="yt-chip ${myNotesModalSubjectFilter === "all" ? "active" : ""}" onclick="setMyNotesModalSubject('all')">All Subjects (${allNotes.length})</button>`,
+    ...noteSubjects.map(s => {
+      const isAct = myNotesModalSubjectFilter.toLowerCase() === s.toLowerCase();
+      return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setMyNotesModalSubject(decodeURIComponent('${encodeURIComponent(s)}'))">${escapeHtmlText(s)} (${subCountMap.get(s)})</button>`;
+    })
+  ].join("");
+
+  const tagChipsHtml = [
+    `<button type="button" class="yt-chip ${myNotesModalTagFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTag('all')">All Types</button>`,
+    ...NOTE_TAGS.map(t => `<button type="button" class="yt-chip ${myNotesModalTagFilter === t.key ? "active" : ""}" onclick="setMyNotesModalTag('${t.key}')">${t.icon}<span>${t.label}</span></button>`)
+  ].join("");
+
+  const listHtml = filtered.length > 0
+    ? `<div class="notes-cards-grid">${filtered.map(rec => buildNoteVaultCardHtml(rec, true)).join("")}</div>`
+    : `<div style="text-align:center; padding:36px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600;">
+        ${allNotes.length === 0
+          ? "No notes saved yet. Tap <strong>+ New Note</strong> to add Grammar Rules, Formulas, or tap 📝 on any question!"
+          : "No notes match your search or filter."}
+      </div>`;
+
+  let sheet = modal.querySelector(".my-notes-sheet");
+  if (!sheet) {
+    modal.innerHTML = `<div class="my-notes-sheet"></div>`;
+    sheet = modal.querySelector(".my-notes-sheet");
+  }
+
+  const existingInput = document.getElementById("inputMyNotesModalSearch");
+  const hadFocus = document.activeElement === existingInput;
+  const cursorPos = existingInput ? existingInput.selectionStart : 0;
+  const defaultSubEnc = encodeURIComponent(myNotesModalSubjectFilter !== "all" ? myNotesModalSubjectFilter : (activeSubject || ""));
+
+  sheet.innerHTML = `
+    <div class="bottom-sheet-drag-handle hide-on-desktop" onclick="closeMyNotesModal()"></div>
+    <div class="my-notes-header">
+      <div class="audit-title-group">
+        <h4 class="audit-card-title">📝 My Notes & Rules</h4>
+        <span class="audit-count-pill ${allNotes.length === 0 ? "is-zero" : ""}" style="background:var(--mode-read-bg); color:var(--mode-read-color); border-color:var(--mode-read-border);">${allNotes.length} SAVED</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button type="button" class="btn-primary" style="height:30px; padding:0 12px; font-size:11.5px; border-radius:8px;" onclick="openStandaloneNoteSheet(null, decodeURIComponent('${defaultSubEnc}'), '')">+ New Note</button>
+        <button type="button" class="btn-close-sheet" onclick="closeMyNotesModal()">✕</button>
+      </div>
+    </div>
+    <div class="my-notes-controls">
+      <input type="text" id="inputMyNotesModalSearch" class="audit-search-input" placeholder="Search rules, tricks, formulas, topics..." value="${escapeHtmlText(myNotesModalSearchQuery)}" oninput="filterMyNotesModalSearch(this.value)" />
+      <div class="audit-filter-chips">${subChipsHtml}</div>
+      <div class="audit-filter-chips">${tagChipsHtml}</div>
+    </div>
+    <div class="my-notes-list-body">${listHtml}</div>
+  `;
+
+  if (hadFocus) {
+    const newInp = document.getElementById("inputMyNotesModalSearch");
+    if (newInp) {
+      newInp.focus();
+      try { newInp.setSelectionRange(cursorPos, cursorPos); } catch (e) {}
+    }
+  }
+}
+
+window.togglePinNoteById = async function(encodedId) {
+  const qIdStr = decodeURIComponent(encodedId || "");
+  const rec = userNotesRecordsMap.get(qIdStr);
+  if (!rec) return;
+
+  rec.is_pinned = !rec.is_pinned;
+  rec.updated_at = new Date().toISOString();
+  userNotesRecordsMap.set(qIdStr, rec);
+  persistQuestionNotesCache();
+  refreshVisibleNotesSurfaces();
+  showSelectionToast(rec.is_pinned ? "📌 Note pinned to top" : "Note unpinned");
+
+  const roll = currentCandidate?.roll_number;
+  if (!roll) return;
+  queuePendingNoteOp(roll, qIdStr, { action: "upsert", ...rec });
+  try {
+    await upsertNoteRecordToCloud(roll, rec);
+    clearPendingNoteOp(roll, qIdStr);
+  } catch (err) {
+    console.error("Note pin sync failed:", err);
+  }
+};
+
+window.viewNoteQuestion = async function(encodedId) {
+  const qIdStr = decodeURIComponent(encodedId || "");
+  const rec = userNotesRecordsMap.get(qIdStr);
+  if (!rec || rec.note_type === "standalone") return;
+
+  closeMyNotesModal();
+  switchView("viewPractice", true);
+  const tEl = document.getElementById("practiceSetTitle");
+  const subEl = document.getElementById("practiceMetaSub");
+  const container = document.getElementById("practiceContainer");
+  if (tEl) tEl.innerText = rec.test_title || "Noted Question";
+  if (subEl) subEl.innerText = `${rec.subject || "General"} • Note Reference`;
+  if (container) container.innerHTML = `<div style="text-align:center; padding:48px 16px; color:var(--text-muted); font-size:13px; font-weight:700;">Loading linked question...</div>`;
+
+  try {
+    let row = _questionHydrationCache.get(qIdStr);
+    if (!row) {
+      const { data, error } = await supabaseClient
+        .from("questions")
+        .select("id, content, options, correct_answer, explanation")
+        .eq("id", qIdStr)
+        .maybeSingle();
+      if (error || !data) throw new Error("Linked question not found in question bank.");
+      row = data;
+      _questionHydrationCache.set(qIdStr, row);
+    }
+
+    const opts = parseQuestionOptions(row.options);
+    currentPracticeContext = { type: "verify_note", question_id: qIdStr };
+    practiceQuestions = [{
+      qNum: Number(rec.question_number) || 1,
+      id: String(row.id),
+      subject: rec.subject || "General Studies",
+      topic: rec.topic || "",
+      testId: rec.test_id || "",
+      testTitle: rec.test_title || "",
+      content: row.content,
+      options: opts,
+      correctAnswer: getNormalizedCorrectAnswerId(row.correct_answer, opts),
+      explanation: row.explanation
+    }];
+    window.setPracticeMode("read");
+  } catch (err) {
+    if (container) container.innerHTML = `<div style="text-align:center; padding:48px 16px; color:var(--danger-dark); font-size:13px; font-weight:700;">⚠️ ${escapeHtmlText(err.message)}</div>`;
+  }
+};
+
 // 🎙️ MODULAR VOICE-TO-NOTE ENGINE (Option 2 Native Live STT + Option 1 AI Plug-in Ready)
 const noteVoiceEngine = {
-  provider: "native", // Future Option 1 hook: "gemini-edge"
+  provider: "native",
   recognition: null,
   isRecording: false,
   lang: appStorage.get("note_voice_lang", "en-IN"),
-  maxLen: 360,
+  maxLen: 1500,
   _autoStopTimer: null,
 
   isSupported() {
@@ -10926,13 +11521,11 @@ const noteVoiceEngine = {
 
   start() {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      return showSelectionToast("Voice input not supported in this browser");
-    }
+    if (!SpeechRec) return showSelectionToast("Voice input not supported in this browser");
     if (this.isRecording) return;
 
     const ta = document.getElementById("inputQuestionNoteText");
-    if (ta && window.innerWidth <= 768) ta.blur(); // Keep soft keyboard dismissed on mobile
+    if (ta && window.innerWidth <= 768) ta.blur();
 
     const rec = new SpeechRec();
     rec.lang = this.lang;
@@ -10965,7 +11558,7 @@ const noteVoiceEngine = {
     };
 
     rec.onerror = (event) => {
-      if (event.error === "no-speech") return; // Ignore brief thinking pauses
+      if (event.error === "no-speech") return;
       this.isRecording = false;
       this.syncUI("");
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
@@ -10982,12 +11575,7 @@ const noteVoiceEngine = {
     };
 
     this.recognition = rec;
-    try {
-      rec.start();
-    } catch (e) {
-      this.isRecording = false;
-      this.syncUI("");
-    }
+    try { rec.start(); } catch (e) { this.isRecording = false; this.syncUI(""); }
   },
 
   stop(silent = false) {
@@ -11028,11 +11616,6 @@ const noteVoiceEngine = {
     if (counter) counter.innerText = `${ta.value.length} / ${this.maxLen}`;
   },
 
-  // Future Option 1 Hook: Plug Gemini Flash Edge Function here without changing UI
-  async enhanceWithAI(rawText) {
-    return rawText;
-  },
-
   syncUI(interimText = "") {
     const micBtn = document.getElementById("btnNoteVoiceMic");
     const ta = document.getElementById("inputQuestionNoteText");
@@ -11062,25 +11645,38 @@ const noteVoiceEngine = {
 window.toggleNoteVoiceDictation = () => noteVoiceEngine.toggle();
 window.toggleNoteVoiceLanguage = () => noteVoiceEngine.toggleLang();
 
-window.openQuestionNoteSheet = function(mode, idx) {
-  let q = null;
-  if (mode === "flashcards") q = flashcardDeck[idx];
-  else if (mode === "review") q = testQuestions[idx];
-  else q = practiceQuestions[idx];
+window.selectEditorNoteTag = function(tagKey) {
+  if (!activeNoteTarget) return;
+  activeNoteTarget.tag = activeNoteTarget.tag === tagKey ? "" : tagKey;
+  document.querySelectorAll("#noteTagSelector .btn-note-tag-opt").forEach(btn => {
+    btn.classList.toggle("selected", btn.getAttribute("data-tag") === activeNoteTarget.tag);
+  });
+};
 
-  if (!q || !q.id) return;
+window.toggleEditorNotePin = function() {
+  if (!activeNoteTarget) return;
+  activeNoteTarget.is_pinned = !activeNoteTarget.is_pinned;
+  const btn = document.getElementById("btnEditorNotePin");
+  if (btn) {
+    const pinned = activeNoteTarget.is_pinned;
+    btn.classList.toggle("active", pinned);
+    btn.innerHTML = pinned ? getPinnedRedSvg(13, 1.3) : getPinOutlineSvg(13, false);
+    btn.title = pinned ? "Unpin Note" : "Pin Note to Top";
+    btn.setAttribute("aria-label", pinned ? "Unpin Note" : "Pin Note to Top");
+    btn.classList.remove("pin-just-toggled");
+    void btn.offsetWidth;
+    btn.classList.add("pin-just-toggled");
+    setTimeout(() => btn.classList.remove("pin-just-toggled"), 320);
+  }
+};
 
+function renderUnifiedNoteEditorSheet(config) {
   noteVoiceEngine.stop(true);
-  const qIdStr = String(q.id);
-  const existingNote = getQuestionNote(qIdStr);
-  const rawText = getLocalizedText(q.content).replace(/\s+/g, " ").trim();
-  const snippet = rawText.length > 105 ? rawText.substring(0, 102) + "..." : rawText;
-
-  activeNoteTarget = { question_id: qIdStr, mode, idx, hasExisting: Boolean(existingNote) };
-
   const { overlay, sheet } = openBottomSheetDrawer("questionNoteBottomSheetOverlay", "questionNoteBottomSheet", closeQuestionNoteSheet);
-  const MAX_LEN = 360;
+  const MAX_LEN = config.note_type === "standalone" ? 2000 : 1500;
   noteVoiceEngine.maxLen = MAX_LEN;
+
+  activeNoteTarget = { ...config };
 
   const micIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>`;
   const voiceDockHtml = noteVoiceEngine.isSupported()
@@ -11090,29 +11686,63 @@ window.openQuestionNoteSheet = function(mode, idx) {
        </div>`
     : "";
 
+  const isStandalone = config.note_type === "standalone";
+  const allSubjects = getSortedCatalogSubjects();
+  const chosenSub = config.subject || allSubjects[0] || "General Studies";
+  const subTopics = Array.from(new Set(
+    catalogData
+      .filter(r => (r.subject || "").trim().toLowerCase() === chosenSub.toLowerCase())
+      .map(r => (r.topic || "").trim())
+      .filter(Boolean)
+  )).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+
+  const standaloneMetaHtml = isStandalone
+    ? `<div class="note-meta-grid">
+         <select id="selectStandaloneNoteSubject" class="note-field-select" onchange="updateNoteTopicSuggestions(this.value)">
+           ${Array.from(new Set([chosenSub, ...allSubjects])).map(s => `<option value="${escapeHtmlText(s)}" ${s.toLowerCase() === chosenSub.toLowerCase() ? "selected" : ""}>${escapeHtmlText(s)}</option>`).join("")}
+         </select>
+         <input type="text" id="inputStandaloneNoteTopic" class="note-field-input" list="noteTopicDatalist" placeholder="Topic (e.g. Grammar Rules)" value="${escapeHtmlText(config.topic || "")}" maxlength="60" />
+         <datalist id="noteTopicDatalist">${subTopics.map(t => `<option value="${escapeHtmlText(t)}"></option>`).join("")}</datalist>
+       </div>`
+    : `<div class="flag-gps-preview" title="${escapeHtmlText(config.snippet || "")}">Q.${config.question_number || 1}: ${escapeHtmlText(config.snippet || "Linked Question")}</div>`;
+
+  const tagsRowHtml = `
+    <div class="note-tags-row">
+      <div class="note-tag-selector" id="noteTagSelector">
+        ${NOTE_TAGS.map(t => `<button type="button" class="btn-note-tag-opt ${config.tag === t.key ? "selected" : ""}" data-tag="${t.key}" onclick="selectEditorNoteTag('${t.key}')">${t.icon}<span>${t.label}</span></button>`).join("")}
+      </div>
+      <button type="button" id="btnEditorNotePin" class="btn-note-pin-toggle ${config.is_pinned ? "active" : ""}" onclick="toggleEditorNotePin()" title="${config.is_pinned ? "Unpin Note" : "Pin Note to Top"}" aria-label="${config.is_pinned ? "Unpin Note" : "Pin Note to Top"}">
+        ${config.is_pinned ? getPinnedRedSvg(13, 1.3) : getPinOutlineSvg(13, false)}
+      </button>
+    </div>
+  `;
+
+
   sheet.innerHTML = `
     <div class="bottom-sheet-drag-handle" onclick="closeQuestionNoteSheet()"></div>
     <div class="bottom-sheet-header">
       <div class="bottom-sheet-title-group">
-        <span class="bottom-sheet-badge">PERSONAL MEMORY TRICK</span>
-        <h4 class="bottom-sheet-title">${existingNote ? "Edit Question Note" : "Add Note / Mnemonic"}</h4>
+        <span class="bottom-sheet-badge">${isStandalone ? "CONCEPT / RULE NOTE" : "PERSONAL MEMORY TRICK"}</span>
+        <h4 class="bottom-sheet-title">${config.hasExisting ? "Edit Note" : (isStandalone ? "New Rule / Concept Note" : "Add Note / Mnemonic")}</h4>
       </div>
       <button type="button" class="btn-close-sheet" onclick="closeQuestionNoteSheet()">✕</button>
     </div>
     <div class="note-sheet-body">
-      <div class="flag-gps-preview" title="${escapeHtmlText(snippet)}">Q.${q.qNum}: ${escapeHtmlText(snippet)}</div>
+      ${standaloneMetaHtml}
+      <input type="text" id="inputQuestionNoteTitle" class="note-field-input" placeholder="Optional title (e.g. Rule 4: Hardly...when)" value="${escapeHtmlText(config.title || "")}" maxlength="90" />
+      ${tagsRowHtml}
       <div class="note-editor-wrap">
-        <textarea id="inputQuestionNoteText" class="note-textarea" maxlength="${MAX_LEN}" placeholder="Type or tap Speak to dictate a shortcut, mnemonic, formula...">${escapeHtmlText(existingNote)}</textarea>
+        <textarea id="inputQuestionNoteText" class="note-textarea" maxlength="${MAX_LEN}" placeholder="Type or tap Speak... Tip: wrap **keywords** in double asterisks to bold">${escapeHtmlText(config.note_text || "")}</textarea>
         ${voiceDockHtml}
       </div>
       <div id="noteInterimStrip" class="note-interim-strip"></div>
       <div class="note-char-row">
-        <span>${noteVoiceEngine.isSupported() ? "Tap Speak to dictate • Ctrl+Enter to save" : "Ctrl + Enter to save"}</span>
-        <span id="noteCharCounter">${existingNote.length} / ${MAX_LEN}</span>
+        <span>${noteVoiceEngine.isSupported() ? "Speak or type • **bold** supported • Ctrl+Enter to save" : "**bold** supported • Ctrl + Enter to save"}</span>
+        <span id="noteCharCounter">${(config.note_text || "").length} / ${MAX_LEN}</span>
       </div>
       <div class="flag-sheet-actions">
-        ${existingNote ? `<button type="button" class="btn-flag-remove" onclick="deleteQuestionNote('${qIdStr}')">Delete Note</button>` : ""}
-        <button type="button" class="btn-flag-save" onclick="submitQuestionNote()">${existingNote ? "Update Note" : "Save Note"}</button>
+        ${config.hasExisting ? `<button type="button" class="btn-flag-remove" onclick="deleteQuestionNote(decodeURIComponent('${encodeURIComponent(config.question_id)}'))">Delete Note</button>` : ""}
+        <button type="button" class="btn-flag-save" onclick="submitQuestionNote()">${config.hasExisting ? "Update Note" : "Save Note"}</button>
       </div>
     </div>
   `;
@@ -11138,6 +11768,99 @@ window.openQuestionNoteSheet = function(mode, idx) {
       }, 120);
     }
   }
+}
+
+window.updateNoteTopicSuggestions = function(subName) {
+  const dl = document.getElementById("noteTopicDatalist");
+  if (!dl) return;
+  const topics = Array.from(new Set(
+    catalogData
+      .filter(r => (r.subject || "").trim().toLowerCase() === String(subName || "").trim().toLowerCase())
+      .map(r => (r.topic || "").trim())
+      .filter(Boolean)
+  )).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  dl.innerHTML = topics.map(t => `<option value="${escapeHtmlText(t)}"></option>`).join("");
+};
+
+window.openStandaloneNoteSheet = function(noteId = null, defaultSubject = "", defaultTopic = "") {
+  const existingRec = noteId ? userNotesRecordsMap.get(String(noteId)) : null;
+  const generatedId = existingRec ? existingRec.question_id : `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const sub = existingRec?.subject || defaultSubject || activeSubject || getSortedCatalogSubjects()[0] || "General Studies";
+  const topic = existingRec?.topic || defaultTopic || "";
+
+  renderUnifiedNoteEditorSheet({
+    question_id: generatedId,
+    note_type: "standalone",
+    subject: sub,
+    topic,
+    title: existingRec?.title || "",
+    tag: existingRec?.tag || (existingRec ? "" : "rule"),
+    is_pinned: Boolean(existingRec?.is_pinned),
+    note_text: existingRec?.note_text || "",
+    hasExisting: Boolean(existingRec)
+  });
+};
+
+window.openEditNoteById = function(encodedId) {
+  const qIdStr = decodeURIComponent(encodedId || "");
+  const rec = userNotesRecordsMap.get(qIdStr);
+  if (!rec) return;
+
+  if (rec.note_type === "standalone") {
+    return openStandaloneNoteSheet(qIdStr);
+  }
+
+  renderUnifiedNoteEditorSheet({
+    question_id: qIdStr,
+    note_type: "question",
+    subject: rec.subject,
+    topic: rec.topic,
+    title: rec.title,
+    tag: rec.tag,
+    is_pinned: rec.is_pinned,
+    note_text: rec.note_text,
+    test_id: rec.test_id,
+    test_title: rec.test_title,
+    question_number: rec.question_number,
+    question_preview: rec.question_preview,
+    snippet: rec.question_preview || `Question #${qIdStr}`,
+    hasExisting: true
+  });
+};
+
+window.openQuestionNoteSheet = function(mode, idx) {
+  let q = null;
+  if (mode === "flashcards") q = flashcardDeck[idx];
+  else if (mode === "review") q = testQuestions[idx];
+  else q = practiceQuestions[idx];
+
+  if (!q || !q.id) return;
+
+  const qIdStr = String(q.id);
+  const existingRec = userNotesRecordsMap.get(qIdStr);
+  const existingText = existingRec?.note_text || getQuestionNote(qIdStr);
+  const origin = resolveQuestionOriginMeta(q, idx);
+  const rawText = getLocalizedText(q.content).replace(/\s+/g, " ").trim();
+  const snippet = rawText.length > 105 ? rawText.substring(0, 102) + "..." : rawText;
+
+  renderUnifiedNoteEditorSheet({
+    question_id: qIdStr,
+    note_type: "question",
+    mode,
+    idx,
+    subject: existingRec?.subject || origin.subject,
+    topic: existingRec?.topic || origin.topic,
+    title: existingRec?.title || "",
+    tag: existingRec?.tag || "",
+    is_pinned: Boolean(existingRec?.is_pinned),
+    note_text: existingText,
+    test_id: origin.test_id,
+    test_title: origin.test_title,
+    question_number: origin.question_number,
+    question_preview: snippet,
+    snippet,
+    hasExisting: Boolean(existingText)
+  });
 };
 
 window.closeQuestionNoteSheet = function() {
@@ -11149,34 +11872,56 @@ window.closeQuestionNoteSheet = function() {
 window.submitQuestionNote = async function() {
   noteVoiceEngine.stop(true);
   if (!activeNoteTarget) return;
+
   const qIdStr = activeNoteTarget.question_id;
   const noteVal = (document.getElementById("inputQuestionNoteText")?.value || "").trim();
-
+  const titleVal = (document.getElementById("inputQuestionNoteTitle")?.value || "").trim();
 
   if (!noteVal) {
-    return deleteQuestionNote(qIdStr);
+    if (activeNoteTarget.hasExisting) return deleteQuestionNote(qIdStr);
+    return showSelectionToast("Write or speak a note before saving");
   }
 
-  userQuestionNotesMap.set(qIdStr, noteVal);
+  const isStandalone = activeNoteTarget.note_type === "standalone";
+  const subVal = isStandalone
+    ? (document.getElementById("selectStandaloneNoteSubject")?.value || activeNoteTarget.subject || "General Studies").trim()
+    : (activeNoteTarget.subject || "General Studies").trim();
+  const topicVal = isStandalone
+    ? ((document.getElementById("inputStandaloneNoteTopic")?.value || "").trim() || "General Notes")
+    : (activeNoteTarget.topic || "Question Notes").trim();
+
+  const nowIso = new Date().toISOString();
+  const record = normalizeNoteRecord({
+    question_id: qIdStr,
+    note_type: isStandalone ? "standalone" : "question",
+    subject: subVal,
+    topic: topicVal,
+    title: titleVal,
+    tag: activeNoteTarget.tag || "",
+    is_pinned: Boolean(activeNoteTarget.is_pinned),
+    note_text: noteVal,
+    test_id: activeNoteTarget.test_id || "",
+    test_title: activeNoteTarget.test_title || "",
+    question_number: activeNoteTarget.question_number || 0,
+    question_preview: activeNoteTarget.question_preview || "",
+    updated_at: nowIso
+  });
+
+  userNotesRecordsMap.set(qIdStr, record);
+  if (!isStandalone) {
+    userQuestionNotesMap.set(qIdStr, noteVal);
+    syncQuestionNoteVisuals(qIdStr, noteVal);
+  }
   persistQuestionNotesCache();
-  syncQuestionNoteVisuals(qIdStr, noteVal);
   closeQuestionNoteSheet();
-  showSelectionToast("💡 Note saved");
+  refreshVisibleNotesSurfaces();
+  showSelectionToast(isStandalone ? "📝 Rule / Note saved" : "💡 Note saved");
 
   const roll = currentCandidate?.roll_number;
   if (!roll) return;
-  const nowIso = new Date().toISOString();
-  queuePendingNoteOp(roll, qIdStr, { action: "upsert", note_text: noteVal, updated_at: nowIso });
+  queuePendingNoteOp(roll, qIdStr, { action: "upsert", ...record });
   try {
-    const { error } = await supabaseClient
-      .from("question_notes")
-      .upsert({
-        student_roll: roll,
-        question_id: qIdStr,
-        note_text: noteVal,
-        updated_at: nowIso
-      }, { onConflict: "student_roll,question_id" });
-    if (error) throw error;
+    await upsertNoteRecordToCloud(roll, record);
     clearPendingNoteOp(roll, qIdStr);
   } catch (err) {
     console.error("Note cloud sync failed:", err);
@@ -11187,25 +11932,26 @@ window.submitQuestionNote = async function() {
 window.deleteQuestionNote = async function(questionId) {
   if (!questionId) return;
   const qIdStr = String(questionId);
-  const prevNote = getQuestionNote(qIdStr);
+  const prevRec = userNotesRecordsMap.get(qIdStr) || (getQuestionNote(qIdStr) ? normalizeNoteRecord({ question_id: qIdStr, note_text: getQuestionNote(qIdStr) }) : null);
 
   closeQuestionNoteSheet();
+  userNotesRecordsMap.delete(qIdStr);
   userQuestionNotesMap.delete(qIdStr);
   persistQuestionNotesCache();
   syncQuestionNoteVisuals(qIdStr, "");
+  refreshVisibleNotesSurfaces();
 
-  showSelectionToast("Note deleted", prevNote ? async () => {
-    userQuestionNotesMap.set(qIdStr, prevNote);
+  showSelectionToast("Note deleted", prevRec ? async () => {
+    userNotesRecordsMap.set(qIdStr, prevRec);
+    if (prevRec.note_type !== "standalone") {
+      userQuestionNotesMap.set(qIdStr, prevRec.note_text);
+      syncQuestionNoteVisuals(qIdStr, prevRec.note_text);
+    }
     persistQuestionNotesCache();
-    syncQuestionNoteVisuals(qIdStr, prevNote);
+    refreshVisibleNotesSurfaces();
     showSelectionToast("Note restored");
     if (currentCandidate?.roll_number) {
-      await supabaseClient.from("question_notes").upsert({
-        student_roll: currentCandidate.roll_number,
-        question_id: qIdStr,
-        note_text: prevNote,
-        updated_at: new Date().toISOString()
-      }, { onConflict: "student_roll,question_id" });
+      try { await upsertNoteRecordToCloud(currentCandidate.roll_number, prevRec); } catch (e) {}
     }
   } : null);
 
@@ -11224,6 +11970,8 @@ window.deleteQuestionNote = async function(questionId) {
     console.error("Note delete sync failed:", err);
   }
 };
+
+
 function resolveQuestionOriginMeta(q, idx = 0) {
   const resolvedTestId = q.testId || activeTest?.id || (currentPracticeContext?.type === "test" ? currentPracticeContext.id : "");
   const catEntry = resolvedTestId && Number(resolvedTestId) > 0 ? catalogMap.get(String(resolvedTestId)) : null;
