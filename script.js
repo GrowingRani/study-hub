@@ -636,13 +636,41 @@ function getSprintQuestionDuration(q, baseSeconds) {
 let cachedBoosterPool = null;
 let lastBoosterFetchTime = 0;
 let catalogMap = new Map();
+let catalogBySubjectMap = new Map();
+let catalogByTopicMap = new Map();
+let sortedCatalogSubjects = [];
 let attemptsByTestMap = new Map();
 let _attemptHistoryPromise = null;
 let _lastAttemptFetchTime = 0;
 let _activeScoreSyncPromise = null;
 
 function rebuildDataIndexes() {
-  catalogMap = new Map((catalogData || []).map(item => [String(item.test_id), item]));
+  const byId = new Map();
+  const bySubject = new Map();
+  const byTopic = new Map();
+  const subjectDisplayMap = new Map();
+
+  (catalogData || []).forEach(item => {
+    const tid = String(item.test_id);
+    byId.set(tid, item);
+
+    const subDisplay = (item.subject || "General Studies").trim();
+    const subKey = subDisplay.toLowerCase();
+    if (!subjectDisplayMap.has(subKey)) subjectDisplayMap.set(subKey, subDisplay);
+    if (!bySubject.has(subKey)) bySubject.set(subKey, []);
+    bySubject.get(subKey).push(item);
+
+    const topicKey = `${subKey}::${(item.topic || "Core Practice").trim().toLowerCase()}`;
+    if (!byTopic.has(topicKey)) byTopic.set(topicKey, []);
+    byTopic.get(topicKey).push(item);
+  });
+
+  catalogMap = byId;
+  catalogBySubjectMap = bySubject;
+  catalogByTopicMap = byTopic;
+  sortedCatalogSubjects = Array.from(subjectDisplayMap.values())
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+
   const grouped = new Map();
   (userAttemptHistory || []).forEach(att => {
     const tid = String(att.test_id);
@@ -651,6 +679,7 @@ function rebuildDataIndexes() {
   });
   attemptsByTestMap = grouped;
 }
+
  
 let isExitingApp = false;
 let activeTacticalDate = null;
@@ -1093,9 +1122,12 @@ window.addEventListener("DOMContentLoaded", () => {
   initGlobalLongPress();
   syncCanonicalModeIcons();
 
+  let _resizeNavTimer = null;
   window.addEventListener('resize', () => {
-    const bottomNav = document.getElementById('mobileBottomNav');
-    if (bottomNav) {
+    clearTimeout(_resizeNavTimer);
+    _resizeNavTimer = setTimeout(() => {
+      const bottomNav = document.getElementById('mobileBottomNav');
+      if (!bottomNav) return;
       const activeView = Array.from(document.querySelectorAll('.view-screen')).find(v => v.style.display === 'flex')?.id;
       if (librarySelectionMode || document.body.classList.contains("staging-active")) {
         bottomNav.style.setProperty("display", "none", "important");
@@ -1107,7 +1139,7 @@ window.addEventListener("DOMContentLoaded", () => {
         bottomNav.style.setProperty("display", "none", "important");
         bottomNav.classList.add("nav-hidden");
       }
-    }
+    }, 120);
   });
 });
 
@@ -1123,25 +1155,27 @@ function updateDesktopNav(viewId) {
 }
 
 // 🚀 INSTANT 0ms HEADER TELEMETRY SYNC (STREAK + ACCURACY TOGETHER)
-function updateHeaderBadges() {
+function updateHeaderBadges(streakOverride = null, accOverride = null) {
   const isMobile = window.innerWidth <= 768;
   const roll = currentCandidate?.roll_number;
 
   // 1. Streak Sync
-  const streak = dailyPerf?.streak_count || 0;
+  const streak = streakOverride !== null ? streakOverride : (dailyPerf?.streak_count || 0);
+  const streakText = streak + (isMobile ? "" : " Days");
   ['headerStreakCount', 'headerStreakCount_lib', 'headerStreakCount_stats', 'headerStreakCount_prof'].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.innerText = streak + (isMobile ? "" : " Days");
+    if (el && el.innerText !== streakText) el.innerText = streakText;
   });
 
-  // 2. Accuracy Sync (0ms Cache)
-  const cachedAcc = roll ? appStorage.get("cache_accuracy_" + roll) : null;
-  const accText = cachedAcc !== null ? cachedAcc + "%" : "--%";
+  // 2. Accuracy Sync (Live Override or 0ms Cache)
+  const resolvedAcc = accOverride !== null ? accOverride : (roll ? appStorage.get("cache_accuracy_" + roll) : null);
+  const accText = resolvedAcc !== null ? resolvedAcc + "%" : "--%";
   ['headerAccuracyCount', 'headerAccuracyCount_lib', 'headerAccuracyCount_stats', 'headerAccuracyCount_prof'].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.innerText = accText;
+    if (el && el.innerText !== accText) el.innerText = accText;
   });
 }
+
 
 // 🚀 UNIVERSAL MODAL DOM TOGGLE HELPER
 function toggleModalDOM(modalId, isOpen, displayType = "flex") {
@@ -1730,18 +1764,13 @@ function setupMobileFilterSwipeGestures() {
 }
 
 function initBottomSheetSwipeDismiss() {
-    if (sheet.classList.contains("my-notes-sheet")) {
-      const modal = document.getElementById("myNotesModal");
-      if (!modal || modal.style.display === "none") return null;
-      return { sheet, closeFn: closeMyNotesModal };
-    }
-
+  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .tcs-side-panel";
+  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header";
   let activeCtx = null;
   let startX = 0, startY = 0, startTime = 0, currentDy = 0;
   let gestureState = null; // null | "drag" | "ignore"
   let startedOnHandle = false;
   let scrollAncestor = null;
-
   const findScrollableAncestor = (target, boundaryEl) => {
     let node = target;
     while (node && node !== boundaryEl && node !== document.body) {
@@ -1780,10 +1809,6 @@ function initBottomSheetSwipeDismiss() {
       if (!modal || modal.style.display === "none") return null;
       return { sheet, closeFn: closeAuditQueueModal };
     }
-  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .tcs-side-panel";
-  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header";
-
-
     if (sheet.classList.contains("tcs-side-panel")) {
       if (!sheet.classList.contains("open")) return null;
       return {
@@ -3277,10 +3302,8 @@ function renderPinnedSubtopicsShelf() {
     if (sepIdx === -1) return "";
     const subName = key.slice(0, sepIdx).trim();
     const topicName = key.slice(sepIdx + 2).trim();
-    const sets = catalogData.filter(r =>
-      (r.subject || "General Studies").trim().toLowerCase() === subName.toLowerCase() &&
-      (r.topic || "Core Practice").trim().toLowerCase() === topicName.toLowerCase()
-    );
+    const sets = catalogByTopicMap.get(`${subName.toLowerCase()}::${topicName.toLowerCase()}`) || [];
+
     if (!sets.length) return "";
 
     let mastered = 0;
@@ -4580,27 +4603,19 @@ function renderStagingDomainScroller() {
   const scroller = document.getElementById("stagingDomainScroller");
   if (!scroller) return;
 
-  const subjectsMap = {};
-  catalogData.forEach(r => {
-    const s = (r.subject || "General Studies").trim();
-    if (!subjectsMap[s]) subjectsMap[s] = 0;
-    subjectsMap[s]++;
-  });
-
-  const sortedSubjects = Object.keys(subjectsMap).sort((a, b) =>
-    a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
-  );
-
+  const sortedSubjects = getSortedCatalogSubjects();
   let html = "";
   sortedSubjects.forEach(sub => {
     const isActive = sub.toLowerCase() === (activeSubject || "").toLowerCase();
+    const count = catalogBySubjectMap.get(sub.toLowerCase())?.length || 0;
     html += `
       <button type="button" class="staging-domain-chip ${isActive ? 'active' : ''}" onclick="switchStagingSubject('${sub.replace(/'/g, "\\'")}')">
         <span>${sub}</span>
-        <span class="chip-count">${subjectsMap[sub]}</span>
+        <span class="chip-count">${count}</span>
       </button>
     `;
   });
+
 
   scroller.innerHTML = html;
   scroller.style.display = librarySelectionMode ? "flex" : "none";
@@ -5842,7 +5857,7 @@ async function fetchTestCatalog() {
 // 🚀 SUBJECT MASTERY STATS HELPER (DRY COMPILER)
 function getSubjectMasteryStats(subName) {
   const clean = (subName || "General Studies").trim().toLowerCase();
-  const subSets = catalogData.filter(r => (r.subject || "General Studies").trim().toLowerCase() === clean);
+  const subSets = catalogBySubjectMap.get(clean) || [];
   let masteredCount = 0;
   let totalAtt = 0;
   let sumPct = 0;
@@ -6015,9 +6030,10 @@ window.setHubSearchFocusState = function(isFocused) {
 
 
 function getSortedCatalogSubjects() {
-  return Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  if (!sortedCatalogSubjects.length && catalogData.length) rebuildDataIndexes();
+  return [...sortedCatalogSubjects];
 }
+
 
 async function hydrateStarredQuestionIds(questionIds) {
   const missingIds = Array.from(new Set((questionIds || []).map(id => String(id)))).filter(id => !_questionHydrationCache.has(id));
@@ -6057,8 +6073,8 @@ function getCustomMockPoolStats(subName, poolFilter = "all") {
       totalQuestions: starredItems.length
     };
   }
-  const allSets = catalogData.filter(r => (r.subject || "General Studies").trim().toLowerCase() === clean);
-  const matchingSets = allSets.filter(s => {
+    const allSets = catalogBySubjectMap.get(clean) || [];
+    const matchingSets = allSets.filter(s => {
     const isAtt = getSetScoreMeta(s.test_id).isAtt;
     if (poolFilter === "unattempted") return !isAtt;
     if (poolFilter === "attempted") return isAtt;
@@ -6506,14 +6522,12 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
   const pinnedSet = new Set(pinnedState.subjects);
   const viewMode = getSubjectHubViewMode();
 
-  const subjects = Array.from(new Set(catalogData.map(r => (r.subject || "General Studies").trim())));
-  subjects.sort((a, b) => {
-    const aPin = pinnedSet.has(a);
-    const bPin = pinnedSet.has(b);
-    if (aPin && !bPin) return -1;
-    if (!aPin && bPin) return 1;
-    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-  });
+  const allSorted = getSortedCatalogSubjects();
+  const subjects = [
+    ...allSorted.filter(s => pinnedSet.has(s)),
+    ...allSorted.filter(s => !pinnedSet.has(s))
+  ];
+
 
   // 1. Pre-compute status & metrics for accurate filter chip counts
   let inProgCnt = 0, untestedCnt = 0, masteredCnt = 0;
@@ -6900,10 +6914,9 @@ window.startNextInLibTopic = function(topicKey) {
   if (topicKey === "__vault__") {
     return openMissionBriefingModal(-3, false, 0);
   }
-  const sets = catalogData.filter(r =>
-    (r.subject || "General Studies").trim().toLowerCase() === (activeSubject || "").trim().toLowerCase() &&
-    (r.topic || "Core Practice").trim() === topicKey
-  ).sort((a, b) => String(a.test_title || "").localeCompare(String(b.test_title || ""), undefined, { numeric: true, sensitivity: "base" }));
+  const topicMapKey = `${(activeSubject || "").trim().toLowerCase()}::${String(topicKey || "Core Practice").trim().toLowerCase()}`;
+  const sets = [...(catalogByTopicMap.get(topicMapKey) || [])]
+    .sort((a, b) => String(a.test_title || "").localeCompare(String(b.test_title || ""), undefined, { numeric: true, sensitivity: "base" }));
   if (!sets.length) return;
   const filtered = sets.filter(s => libStageFilter === "all" || getSetScoreMeta(s.test_id).status === libStageFilter);
   const sortedPool = sortStageSetEntries(filtered.length ? filtered : sets, libStageSort, s => s.test_id);
@@ -7003,7 +7016,7 @@ function renderTopicSets() {
   updateStagingDockUI();
 
   const subjectSearch = (document.getElementById("topicSearchInput")?.value || "").trim().toLowerCase();
-  const filtered = catalogData.filter(r => (r.subject || "General Studies").trim().toLowerCase() === (activeSubject || "").trim().toLowerCase());
+  const filtered = catalogBySubjectMap.get((activeSubject || "").trim().toLowerCase()) || [];
 
   const grouped = {};
   filtered.forEach(item => {
@@ -8423,8 +8436,9 @@ function renderSolutionsUI() {
     isFinished: true
   };
 
-  // 4. Render Filtered Question Cards
+  // 4. Render Filtered Question Cards (Single Batched DOM Insert)
   let visibleCount = 0;
+  const frag = document.createDocumentFragment();
   testQuestions.forEach((q, idx) => {
     const resp = userResponses[idx];
     const uAns = resp ? resp.selected : null;
@@ -8438,9 +8452,10 @@ function renderSolutionsUI() {
     if (currentSolutionsFilter === 'priority' && !(isWrong || isSkipped || isMarked)) return;
 
     visibleCount++;
-    const card = buildQuestionCardDOM(q, idx, 'review', mockReviewState);
-    container.appendChild(card);
+    frag.appendChild(buildQuestionCardDOM(q, idx, 'review', mockReviewState));
   });
+  if (visibleCount > 0) container.appendChild(frag);
+
 
   // 5. Clean Slate Empty Notice
   if (visibleCount === 0) {
@@ -8475,30 +8490,52 @@ function renderSolutionsUI() {
   }
 }
 
+const PALETTE_STATUS_CLASSES = ["not-visited", "not-answered", "answered", "review", "ans-review"];
+
 function renderPaletteGrid() {
-  const grid = document.getElementById("paletteGrid"); 
-  if (!grid) return; 
-  grid.innerHTML = "";
-  testQuestions.forEach((q, idx) => {
-    const btn = document.createElement("button"); 
-    btn.type = "button"; 
-    btn.className = "palette-btn"; 
-    btn.innerText = q.qNum;
-    if (idx === currentIndex) btn.classList.add("active-q");
-    const st = userResponses[idx].status;
-    if (st === 0) btn.classList.add("not-visited"); 
-    else if (st === 1) btn.classList.add("not-answered"); 
-    else if (st === 2) btn.classList.add("answered"); 
-    else if (st === 3) btn.classList.add("review"); 
-    else if (st === 4) btn.classList.add("ans-review");
-    if (activeTest?.sprintSeconds > 0 && userResponses[idx].locked) {
-      btn.classList.add("locked-q");
-      btn.title = "Locked in Sprint Mode";
-    } else {
-      btn.onclick = () => renderQuestion(idx);
-    }
-    grid.appendChild(btn);
-  });
+  const grid = document.getElementById("paletteGrid");
+  if (!grid) return;
+
+  if (!grid.dataset.delegated) {
+    grid.dataset.delegated = "1";
+    grid.addEventListener("click", (e) => {
+      const btn = e.target.closest(".palette-btn");
+      if (!btn || btn.classList.contains("locked-q")) return;
+      const idx = Number(btn.dataset.qIdx);
+      if (!Number.isNaN(idx)) renderQuestion(idx);
+    });
+  }
+
+  const isSprint = Boolean(activeTest?.sprintSeconds > 0);
+  const needsRebuild = grid.children.length !== testQuestions.length;
+
+  if (needsRebuild) {
+    const frag = document.createDocumentFragment();
+    testQuestions.forEach((q, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.qIdx = String(idx);
+      btn.textContent = q.qNum;
+      frag.appendChild(btn);
+    });
+    grid.innerHTML = "";
+    grid.appendChild(frag);
+  }
+
+  for (let idx = 0; idx < testQuestions.length; idx++) {
+    const btn = grid.children[idx];
+    if (!btn) continue;
+    const q = testQuestions[idx];
+    const resp = userResponses[idx];
+    const stCls = PALETTE_STATUS_CLASSES[resp?.status] || "not-visited";
+    const isLocked = isSprint && Boolean(resp?.locked);
+    const nextClass = `palette-btn ${stCls}${idx === currentIndex ? " active-q" : ""}${isLocked ? " locked-q" : ""}`;
+
+    if (btn.className !== nextClass) btn.className = nextClass;
+    if (btn.textContent !== String(q.qNum)) btn.textContent = q.qNum;
+    const nextTitle = isLocked ? "Locked in Sprint Mode" : "";
+    if (btn.title !== nextTitle) btn.title = nextTitle;
+  }
 }
 
 // ==========================================================================
@@ -8520,15 +8557,9 @@ function drawSparkline(id, data, color) {
 function renderAnalyticsTopStats(telemetry) {
   const { accVal, nCorr, nIncorr, streak, avgSpd, accTrends, speedTrends, attMap } = telemetry;
 
-  // 1. Header Badges Sync
-  ['headerStreakCount', 'headerStreakCount_lib', 'headerStreakCount_stats', 'headerStreakCount_prof'].forEach(id => { 
-    const el = document.getElementById(id); 
-    if (el) el.innerText = streak + (window.innerWidth <= 768 ? "" : " Days"); 
-  });
-  ['headerAccuracyCount', 'headerAccuracyCount_lib', 'headerAccuracyCount_stats', 'headerAccuracyCount_prof'].forEach(id => { 
-    const el = document.getElementById(id); 
-    if (el) el.innerText = accVal + "%"; 
-  });
+  // 1. Header Badges Sync (Single Source of Truth)
+  updateHeaderBadges(streak, accVal);
+
 
   // 2. Top Metric Cards
   const eAcc = document.getElementById("statAccuracy"); 
@@ -8621,8 +8652,9 @@ function getTacticalStatsForDate(d, atts = [], attMap = {}) {
 
 window.switchTacticalDate = function(targetDate) {
   if (!cachedWeeklyContext || !cachedWeeklyContext.past7.includes(targetDate)) return;
+  if (activeTacticalDate === targetDate && document.getElementById("tacticalSheetCard")) return;
   activeTacticalDate = targetDate;
-  renderWeeklyConsistencyTrack(cachedWeeklyContext);
+  renderWeeklyConsistencyTrack(cachedWeeklyContext, true);
 };
 
 window.stepTacticalDate = function(dir) {
@@ -8636,16 +8668,8 @@ window.stepTacticalDate = function(dir) {
   }
 };
 
-function renderWeeklyConsistencyTrack(context) {
-  const { attMap = {}, past7 = [], todayStr, dailyQuestionsMap = {}, atts = [] } = context;
-  const extra = document.getElementById("extraAnalyticsSummary");
-  if (!extra || !past7.length) return;
-
-  if (!activeTacticalDate || !past7.includes(activeTacticalDate)) {
-    activeTacticalDate = todayStr || past7[0];
-  }
-
-  const currIdx = past7.indexOf(activeTacticalDate);
+function buildTacticalSheetViewData(context, currIdx) {
+  const { attMap = {}, past7 = [], atts = [] } = context;
   const canStepBack = currIdx < past7.length - 1;
   const canStepForward = currIdx > 0;
 
@@ -8659,6 +8683,119 @@ function renderWeeklyConsistencyTrack(context) {
 
   const dStats = getTacticalStatsForDate(activeTacticalDate, atts, attMap);
   const isToday = dStats.isToday;
+  const titleText = `🎯 ${isToday ? "Today's" : (currIdx === 1 ? "Yesterday's" : dateLabel)} Balance Sheet`;
+
+  let verdictHtml = "";
+  if (dStats.dQAttempted === 0 && dStats.dMins === 0) {
+    verdictHtml = `
+      <div class="today-tactical-footer">
+        <span>🎯 <strong>Ready for Action:</strong> ${isToday ? "No tests attempted today. Launch today's payload to start tracking daily output!" : "No sessions or practice tests logged on this date."}</span>
+      </div>
+    `;
+  } else if (dStats.dBleed === 0 && dStats.dCorr > 0) {
+    verdictHtml = `
+      <div class="today-tactical-footer verdict-green">
+        <span>🏆 <strong>Flawless Precision:</strong> Zero negative penalties ${isToday ? "today" : "on this date"}! 100% score retention across attempted sets.</span>
+      </div>
+    `;
+  } else if (dStats.dGross > 0 && (dStats.dBleed / dStats.dGross) > 0.20) {
+    verdictHtml = `
+      <div class="today-tactical-footer verdict-red">
+        <span>⚠️ <strong>Penalty Warning:</strong> Negative bleed (-${dStats.dBleed.toFixed(1)}) took over 20% of ${isToday ? "today's" : "that day's"} earnings. Curtail 50/50 doubts.</span>
+      </div>
+    `;
+  } else {
+    verdictHtml = `
+      <div class="today-tactical-footer verdict-blue">
+        <span>⚡ <strong>Disciplined Scoring:</strong> +${dStats.dNet.toFixed(1)} net marks realized with ${dStats.dAcc}% strike-rate.</span>
+      </div>
+    `;
+  }
+
+  const formatNetVal = dStats.dNet > 0 ? `+${dStats.dNet.toFixed(1)}` : (dStats.dNet < 0 ? `${dStats.dNet.toFixed(1)}` : `0.0`);
+  const netColorStyle = dStats.dNet > 0 ? "color:var(--success-dark);" : (dStats.dNet < 0 ? "color:var(--danger-dark);" : "color:var(--text-main);");
+  const accColorStyle = dStats.dAcc >= 80 ? "color:var(--success-dark);" : (dStats.dAcc >= 60 ? "color:var(--warning-dark);" : "color:var(--danger-dark);");
+
+  const bentoHtml = `
+    <div class="today-bento-cell">
+      <span class="today-bento-label">Sets Attempted</span>
+      <strong class="today-bento-value" style="color:var(--tcs-blue-accent);">${dStats.dSetsAttempted} ${dStats.dSetsAttempted === 1 ? 'Set' : 'Sets'}</strong>
+      <span class="today-bento-sub">${dStats.dMasteredCount} Mastered • ${dStats.dSetsAttempted > 0 ? `Avg ${dStats.dAvgQsPerSet} Qs/Set` : '0 Avg'}</span>
+    </div>
+
+    <div class="today-bento-cell">
+      <span class="today-bento-label">Questions Solved</span>
+      <strong class="today-bento-value" style="color:var(--text-main);">${dStats.dQAttempted} Qs</strong>
+      <span class="today-bento-sub">${dStats.dCorr} Correct • ${dStats.dIncorr} Wrong</span>
+    </div>
+
+    <div class="today-bento-cell">
+      <span class="today-bento-label">Daily Strike-Rate</span>
+      <strong class="today-bento-value" style="${accColorStyle}">${dStats.dAcc}%</strong>
+      <span class="today-bento-sub">${dStats.dQAttempted > 0 ? `${dStats.dCorr}/${dStats.dQAttempted} Hit Ratio` : 'No attempts'}</span>
+    </div>
+
+    <div class="today-bento-cell">
+      <span class="today-bento-label">Net Realized P&L</span>
+      <strong class="today-bento-value" style="${netColorStyle}">${formatNetVal}</strong>
+      <span class="today-bento-sub">+${dStats.dGross.toFixed(1)} Earned • -${dStats.dBleed.toFixed(1)} Bleed</span>
+    </div>
+
+    <div class="today-bento-cell">
+      <span class="today-bento-label">Time & Solving Pace</span>
+      <strong class="today-bento-value" style="color:var(--tcs-blue-accent);">${dStats.dMins >= 60 ? `${Math.floor(dStats.dMins / 60)}h ${dStats.dMins % 60}m` : `${dStats.dMins}m`}</strong>
+      <span class="today-bento-sub">${dStats.dAvgPace > 0 ? `Avg ${dStats.dAvgPace}s/Q` : 'No timer logged'}</span>
+    </div>
+
+    <div class="today-bento-cell">
+      <span class="today-bento-label">Vault Recovery Delta</span>
+      <strong class="today-bento-value" style="color:var(--success-dark);">${dStats.dPromoted > 0 ? `+${dStats.dPromoted}` : '0'} Promoted</strong>
+      <span class="today-bento-sub">vs ${dStats.dFreshErrors} New Leaks Flagged</span>
+    </div>
+  `;
+
+  return { titleText, dateLabel, canStepBack, canStepForward, bentoHtml, verdictHtml };
+}
+
+function renderWeeklyConsistencyTrack(context, isDateSwitchOnly = false) {
+  const { attMap = {}, past7 = [], todayStr, dailyQuestionsMap = {} } = context;
+  const extra = document.getElementById("extraAnalyticsSummary");
+  if (!extra || !past7.length) return;
+
+  if (!activeTacticalDate || !past7.includes(activeTacticalDate)) {
+    activeTacticalDate = todayStr || past7[0];
+  }
+
+  const currIdx = past7.indexOf(activeTacticalDate);
+  const sheet = buildTacticalSheetViewData(context, currIdx);
+
+  // 🚀 FAST IN-PLACE UPDATE (ZERO CARD REBUILD & ZERO DUPLICATE LISTENERS)
+  if (isDateSwitchOnly && document.getElementById("tacticalSheetCard")) {
+    const titleEl = document.getElementById("tacticalSheetTitle");
+    const prevBtn = document.getElementById("btnTacticalPrev");
+    const nextBtn = document.getElementById("btnTacticalNext");
+    const lblEl = document.getElementById("tacticalStepperLabel");
+    const gridEl = document.getElementById("tacticalBentoGrid");
+    const verdictSlot = document.getElementById("tacticalVerdictSlot");
+
+    if (titleEl) titleEl.innerText = sheet.titleText;
+    if (prevBtn) prevBtn.disabled = !sheet.canStepBack;
+    if (nextBtn) nextBtn.disabled = !sheet.canStepForward;
+    if (lblEl) lblEl.innerText = sheet.dateLabel;
+    if (verdictSlot) verdictSlot.innerHTML = sheet.verdictHtml;
+
+    if (gridEl) {
+      gridEl.classList.add("shutter-fade");
+      gridEl.innerHTML = sheet.bentoHtml;
+      void gridEl.offsetWidth;
+      gridEl.classList.remove("shutter-fade");
+    }
+
+    extra.querySelectorAll(".weekly-node-col[data-date]").forEach(col => {
+      col.classList.toggle("node-active-day", col.dataset.date === activeTacticalDate);
+    });
+    return;
+  }
 
   const dots = past7.slice().reverse().map(d => {
     const mins = attMap[d] || 0;
@@ -8693,7 +8830,7 @@ function renderWeeklyConsistencyTrack(context) {
     }
 
     return `
-      <div class="weekly-node-col ${isActive ? 'node-active-day' : ''}" onclick="switchTacticalDate('${d}')" title="Tap to view ${dateFormatted} metrics">
+      <div class="weekly-node-col ${isActive ? 'node-active-day' : ''}" data-date="${d}" onclick="switchTacticalDate('${d}')" title="Tap to view ${dateFormatted} metrics">
         <span class="weekly-node-day">${dayLabel}</span>
         <span class="weekly-track-node ${nodeClass}" title="${hoverTitle}">${nodeIcon}</span>
       </div>
@@ -8703,91 +8840,23 @@ function renderWeeklyConsistencyTrack(context) {
   let last7Mins = 0;
   past7.forEach(d => { last7Mins += (attMap[d] || 0); });
 
-  let verdictHtml = "";
-  if (dStats.dQAttempted === 0 && dStats.dMins === 0) {
-    verdictHtml = `
-      <div class="today-tactical-footer">
-        <span>🎯 <strong>Ready for Action:</strong> ${isToday ? "No tests attempted today. Launch today's payload to start tracking daily output!" : "No sessions or practice tests logged on this date."}</span>
-      </div>
-    `;
-  } else if (dStats.dBleed === 0 && dStats.dCorr > 0) {
-    verdictHtml = `
-      <div class="today-tactical-footer verdict-green">
-        <span>🏆 <strong>Flawless Precision:</strong> Zero negative penalties ${isToday ? "today" : "on this date"}! 100% score retention across attempted sets.</span>
-      </div>
-    `;
-  } else if (dStats.dGross > 0 && (dStats.dBleed / dStats.dGross) > 0.20) {
-    verdictHtml = `
-      <div class="today-tactical-footer verdict-red">
-        <span>⚠️ <strong>Penalty Warning:</strong> Negative bleed (-${dStats.dBleed.toFixed(1)}) took over 20% of ${isToday ? "today's" : "that day's"} earnings. Curtail 50/50 doubts.</span>
-      </div>
-    `;
-  } else {
-    verdictHtml = `
-      <div class="today-tactical-footer verdict-blue">
-        <span>⚡ <strong>Disciplined Scoring:</strong> +${dStats.dNet.toFixed(1)} net marks realized with ${dStats.dAcc}% strike-rate.</span>
-      </div>
-    `;
-  }
-
-  const formatNetVal = dStats.dNet > 0 ? `+${dStats.dNet.toFixed(1)}` : (dStats.dNet < 0 ? `${dStats.dNet.toFixed(1)}` : `0.0`);
-  const netColorStyle = dStats.dNet > 0 ? "color:var(--success-dark);" : (dStats.dNet < 0 ? "color:var(--danger-dark);" : "color:var(--text-main);");
-  const accColorStyle = dStats.dAcc >= 80 ? "color:var(--success-dark);" : (dStats.dAcc >= 60 ? "color:var(--warning-dark);" : "color:var(--danger-dark);");
-
   extra.innerHTML = `
     <div class="profile-section-card" id="tacticalSheetCard" style="padding:14px 16px; border-left:4px solid var(--success); display:flex; flex-direction:column; justify-content:space-between; user-select:none;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <h4 style="font-size:13.5px; font-weight:800; color:var(--tcs-blue-header); margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🎯 ${isToday ? "Today's" : (currIdx === 1 ? "Yesterday's" : dateLabel)} Balance Sheet</h4>
+        <h4 id="tacticalSheetTitle" style="font-size:13.5px; font-weight:800; color:var(--tcs-blue-header); margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${sheet.titleText}</h4>
         <div class="tactical-stepper-wrap">
-          <button type="button" class="btn-stepper-nav" onclick="stepTacticalDate(-1)" title="Previous Day" ${canStepBack ? "" : "disabled"}>
+          <button type="button" id="btnTacticalPrev" class="btn-stepper-nav" onclick="stepTacticalDate(-1)" title="Previous Day" ${sheet.canStepBack ? "" : "disabled"}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
           </button>
-          <span class="stepper-date-label">${dateLabel}</span>
-          <button type="button" class="btn-stepper-nav" onclick="stepTacticalDate(1)" title="Next Day" ${canStepForward ? "" : "disabled"}>
+          <span id="tacticalStepperLabel" class="stepper-date-label">${sheet.dateLabel}</span>
+          <button type="button" id="btnTacticalNext" class="btn-stepper-nav" onclick="stepTacticalDate(1)" title="Next Day" ${sheet.canStepForward ? "" : "disabled"}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
           </button>
         </div>
       </div>
 
-      <div class="today-bento-grid tactical-sheet-body">
-        <div class="today-bento-cell">
-          <span class="today-bento-label">Sets Attempted</span>
-          <strong class="today-bento-value" style="color:var(--tcs-blue-accent);">${dStats.dSetsAttempted} ${dStats.dSetsAttempted === 1 ? 'Set' : 'Sets'}</strong>
-          <span class="today-bento-sub">${dStats.dMasteredCount} Mastered • ${dStats.dSetsAttempted > 0 ? `Avg ${dStats.dAvgQsPerSet} Qs/Set` : '0 Avg'}</span>
-        </div>
-
-        <div class="today-bento-cell">
-          <span class="today-bento-label">Questions Solved</span>
-          <strong class="today-bento-value" style="color:var(--text-main);">${dStats.dQAttempted} Qs</strong>
-          <span class="today-bento-sub">${dStats.dCorr} Correct • ${dStats.dIncorr} Wrong</span>
-        </div>
-
-        <div class="today-bento-cell">
-          <span class="today-bento-label">Daily Strike-Rate</span>
-          <strong class="today-bento-value" style="${accColorStyle}">${dStats.dAcc}%</strong>
-          <span class="today-bento-sub">${dStats.dQAttempted > 0 ? `${dStats.dCorr}/${dStats.dQAttempted} Hit Ratio` : 'No attempts'}</span>
-        </div>
-
-        <div class="today-bento-cell">
-          <span class="today-bento-label">Net Realized P&L</span>
-          <strong class="today-bento-value" style="${netColorStyle}">${formatNetVal}</strong>
-          <span class="today-bento-sub">+${dStats.dGross.toFixed(1)} Earned • -${dStats.dBleed.toFixed(1)} Bleed</span>
-        </div>
-
-        <div class="today-bento-cell">
-          <span class="today-bento-label">Time & Solving Pace</span>
-          <strong class="today-bento-value" style="color:var(--tcs-blue-accent);">${dStats.dMins >= 60 ? `${Math.floor(dStats.dMins / 60)}h ${dStats.dMins % 60}m` : `${dStats.dMins}m`}</strong>
-          <span class="today-bento-sub">${dStats.dAvgPace > 0 ? `Avg ${dStats.dAvgPace}s/Q` : 'No timer logged'}</span>
-        </div>
-
-        <div class="today-bento-cell">
-          <span class="today-bento-label">Vault Recovery Delta</span>
-          <strong class="today-bento-value" style="color:var(--success-dark);">${dStats.dPromoted > 0 ? `+${dStats.dPromoted}` : '0'} Promoted</strong>
-          <span class="today-bento-sub">vs ${dStats.dFreshErrors} New Leaks Flagged</span>
-        </div>
-      </div>
-
-      ${verdictHtml}
+      <div id="tacticalBentoGrid" class="today-bento-grid tactical-sheet-body">${sheet.bentoHtml}</div>
+      <div id="tacticalVerdictSlot" style="margin-top:auto;">${sheet.verdictHtml}</div>
     </div>
 
     <div class="profile-section-card" style="padding:14px 16px; border-left:4px solid var(--tcs-blue-accent); display:flex; flex-direction:column; justify-content:space-between;">
@@ -8804,10 +8873,9 @@ function renderWeeklyConsistencyTrack(context) {
   `;
 
   const cardEl = document.getElementById("tacticalSheetCard");
-  if (cardEl) {
-    let tStartX = 0;
-    let tStartY = 0;
-    let tStartTime = 0;
+  if (cardEl && !cardEl.dataset.swipeBound) {
+    cardEl.dataset.swipeBound = "1";
+    let tStartX = 0, tStartY = 0, tStartTime = 0;
 
     cardEl.addEventListener("touchstart", (e) => {
       tStartX = e.touches[0].clientX;
@@ -8821,15 +8889,13 @@ function renderWeeklyConsistencyTrack(context) {
       const duration = Date.now() - tStartTime;
 
       if (Math.abs(diffX) > 40 && Math.abs(diffX) > Math.abs(diffY) * 1.2 && duration < 500) {
-        if (diffX < 0) {
-          window.stepTacticalDate(-1);
-        } else {
-          window.stepTacticalDate(1);
-        }
+        if (diffX < 0) window.stepTacticalDate(-1);
+        else window.stepTacticalDate(1);
       }
     }, { passive: true });
   }
 }
+
 
 // 🚀 8.3: SYLLABUS, DOMAIN INSIGHTS & RADAR VIEW RENDERER
 function renderDomainCompetencyMatrix(matrixData) {
@@ -8903,11 +8969,12 @@ function renderDomainCompetencyMatrix(matrixData) {
     ? `<div style="display:flex; justify-content:space-between; align-items:center;"><strong>⚠️ Priority Focus: ${worstSub.name}</strong><span style="font-weight:800; font-family:var(--font-mono); color:var(--danger-dark);">${Math.round(worstSub.acc)}%</span></div><div style="font-size:11.5px; color:var(--text-muted); margin-top:4px;">Negative penalty bleed: <strong style="color:var(--danger-dark);">-${(worstSub.incorrect * 0.50).toFixed(1)} Marks</strong> (${worstSub.incorrect} wrong in best attempts). Curtail guesswork here.</div>` 
     : `<strong>⚠️ Priority Focus:</strong> Attempt diagnostic assessments to flag weaker domains.`;
 
-  // 3. Grid Viewport (Batched DOM Build)
-  const subList = Array.from(new Set(catalogData.map(c => (c.subject || "").trim()).filter(Boolean))).map(s => {
-    const st = subStats[s] || { earned: 0, max: 0, sets: 0 }; 
+    // 3. Grid Viewport (Uses Phase 1 Pre-Sorted O(1) Subject Index)
+  const subList = getSortedCatalogSubjects().map(s => {
+    const st = subStats[s] || { earned: 0, max: 0, sets: 0 };
     return { subject: s, pct: st.max > 0 ? Math.max(0, Math.round((st.earned / st.max) * 100)) : 0 };
   });
+
 
   const gView = document.getElementById("gridViewport");
   if (gView) { 
@@ -10710,7 +10777,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     </button>
   `;
   const canShowNoteNow = Boolean(existingNote && (isRead || showExp));
-  const qHeadingText = window.innerWidth <= 768 ? `Q.${q.qNum}` : `Question ${q.qNum}`;
+  const qHeadingText = window.innerWidth <= 768 ? `Q${q.qNum}.` : `Question ${q.qNum}`;
   card.innerHTML = `
     <div class="sol-q-header">
       <div class="sol-q-title-wrap">
@@ -10881,12 +10948,6 @@ const NOTE_TAGS = [
   }
 ];
 
-
-function getNoteTagBadgeHtml(tagKey) {
-  const found = NOTE_TAGS.find(t => t.key === String(tagKey || "").toLowerCase());
-  if (found) return `${found.icon}<span>${found.label}</span>`;
-  return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg><span>Note</span>`;
-}
 
 function formatNoteRichText(raw) {
   const safe = escapeHtmlText(raw || "");
@@ -12308,12 +12369,11 @@ function getNoteTopicsForSubject(subName) {
   const cleanSub = String(subName || "General Studies").trim().toLowerCase();
   const topicSet = new Set();
 
-  (catalogData || []).forEach(item => {
-    if ((item.subject || "General Studies").trim().toLowerCase() === cleanSub) {
-      const t = (item.topic || "").trim();
-      if (t) topicSet.add(t);
-    }
+    (catalogBySubjectMap.get(cleanSub) || []).forEach(r => {
+    const t = (r.topic || "").trim();
+    if (t) topicSet.add(t);
   });
+
 
   userNotesRecordsMap.forEach(rec => {
     if ((rec.subject || "General Studies").trim().toLowerCase() === cleanSub) {
@@ -12562,19 +12622,6 @@ function renderUnifiedNoteEditorSheet(config) {
     });
   }
 }
-
-
-window.updateNoteTopicSuggestions = function(subName) {
-  const dl = document.getElementById("noteTopicDatalist");
-  if (!dl) return;
-  const topics = Array.from(new Set(
-    catalogData
-      .filter(r => (r.subject || "").trim().toLowerCase() === String(subName || "").trim().toLowerCase())
-      .map(r => (r.topic || "").trim())
-      .filter(Boolean)
-  )).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-  dl.innerHTML = topics.map(t => `<option value="${escapeHtmlText(t)}"></option>`).join("");
-};
 
 window.openStandaloneNoteSheet = function(noteId = null, defaultSubject = "", defaultTopic = "") {
   const existingRec = noteId ? userNotesRecordsMap.get(String(noteId)) : null;
