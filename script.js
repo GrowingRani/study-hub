@@ -7017,94 +7017,64 @@ function renderTopicSets() {
     return;
   }
 
-  const tel = !librarySelectionMode ? getSubjectMistakeTelemetry(activeSubject) : { inReviewCount: 0, clearedCount: 0, dueCount: 0 };
-  const hasVault = !librarySelectionMode && (tel.inReviewCount > 0 || tel.clearedCount > 0);
-  const starTel = !librarySelectionMode ? getStarredTelemetry(activeSubject, activeStarredTopicFilter) : { totalCount: 0, filteredCount: 0, topicCounts: [] };
-  const hasStarredVault = !librarySelectionMode && starTel.totalCount > 0;
-  const hasNotesVault = !librarySelectionMode;
-  const subNotesTel = hasNotesVault ? getSubjectNotesTelemetry(activeSubject) : { allNotes: [], totalCount: 0, ruleCount: 0, qNoteCount: 0, topicCounts: [] };
+  const showUtilities = !librarySelectionMode;
+  const tel = showUtilities ? getSubjectMistakeTelemetry(activeSubject) : { inReviewCount: 0, clearedCount: 0, dueCount: 0, freshCount: 0, loopCount: 0, dueMistakes: [] };
+  const starTel = showUtilities ? getStarredTelemetry(activeSubject, activeStarredTopicFilter) : { totalCount: 0, filteredCount: 0, filteredStarred: [], topicCounts: [] };
+  const subNotesTel = showUtilities ? getSubjectNotesTelemetry(activeSubject) : { allNotes: [], totalCount: 0, ruleCount: 0, qNoteCount: 0, topicCounts: [] };
+  const hasVault = showUtilities;
+  const hasStarredVault = showUtilities;
+  const hasNotesVault = showUtilities;
+
   const validKeys = [
-    ...(hasVault ? ["__vault__"] : []),
-    ...(hasStarredVault ? ["__starred__"] : []),
-    ...(hasNotesVault ? ["__notes__"] : []),
+    ...(showUtilities ? ["__vault__", "__starred__", "__notes__"] : []),
     ...topicEntries.map(t => t.topicName)
   ];
 
   if (!validKeys.includes(activeLibTopicKey)) {
-    activeLibTopicKey = hasVault ? "__vault__" : (hasStarredVault ? "__starred__" : (topicEntries[0]?.topicName || (hasNotesVault ? "__notes__" : null)));
+    activeLibTopicKey = topicEntries[0]?.topicName || (showUtilities ? "__notes__" : null);
   }
 
-  let vaultRowHtml = "";
-  if (hasVault) {
-    const isClean = tel.dueCount === 0;
-    const isActive = activeLibTopicKey === "__vault__";
-    const totalChunks = Math.ceil(tel.dueCount / 25);
-    const metaText = isClean
-      ? `0 Due • ${tel.clearedCount} Mastered`
-      : `⚠️ ${tel.dueCount} Due (${totalChunks} ${totalChunks > 1 ? "Sets" : "Set"})`;
-    vaultRowHtml = `
-      <div class="yt-folder-row theme-vault vault-folder-row ${isClean ? "is-clean" : ""} ${isActive ? "active-yt-playlist" : ""}" data-topic-enc="__vault__" onclick="handleLibFolderRowClick(this)">
-        <div class="yt-thumb-stack">
-          <div class="yt-stack-tab-1"></div>
-          <div class="yt-stack-tab-2"></div>
-          <div class="yt-thumb-cover">
-            <span>🛡️</span>
-            <span class="yt-thumb-badge">${isClean ? "CLEAR" : `${tel.dueCount} DUE`}</span>
+  let utilityStripHtml = "";
+  if (showUtilities) {
+    const shieldSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>${tel.dueCount > 0 ? `<line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line>` : `<polyline points="9 12 11 14 15 10"></polyline>`}</svg>`;
+    const starUtilSvg = `<svg viewBox="0 0 24 24" fill="${starTel.totalCount > 0 ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
+    const notesUtilSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
+
+    const isVaultDue = tel.dueCount > 0;
+    const isVaultClean = !isVaultDue && (tel.clearedCount > 0 || tel.inReviewCount > 0);
+
+    utilityStripHtml = `
+      <div class="lib-utility-strip" role="group" aria-label="${escapeHtmlText(activeSubject)} Revision Tools">
+        <button type="button" id="libUtilTileVault" class="lib-utility-tile util-vault ${isVaultDue ? "is-alert" : (isVaultClean ? "is-clean" : "is-muted")} ${activeLibTopicKey === "__vault__" ? "active-utility" : ""}" onclick="selectLibTopic('__vault__')" title="${activeSubject} Mistake Vault (${tel.dueCount} Due)">
+          ${isVaultDue ? `<span class="lib-util-alert-dot" aria-hidden="true"></span>` : ""}
+          <div class="lib-util-metric-row">
+            <span class="lib-util-icon">${shieldSvg}</span>
+            <span class="lib-util-count" id="libUtilVaultCount">${tel.dueCount}</span>
+            ${isVaultDue ? `<span class="lib-util-unit">due</span>` : ""}
           </div>
-        </div>
-        <div class="yt-folder-info">
-          <div class="yt-folder-name">${activeSubject} Mistake Vault</div>
-          <div class="yt-folder-meta">${metaText}</div>
-        </div>
+          <span class="lib-util-label">Mistakes</span>
+        </button>
+
+        <button type="button" id="libUtilTileStarred" class="lib-utility-tile util-starred ${starTel.totalCount === 0 ? "is-muted" : ""} ${activeLibTopicKey === "__starred__" ? "active-utility" : ""}" onclick="selectLibTopic('__starred__')" title="${activeSubject} Starred Questions (${starTel.totalCount})">
+          <div class="lib-util-metric-row">
+            <span class="lib-util-icon">${starUtilSvg}</span>
+            <span class="lib-util-count" id="libUtilStarredCount">${starTel.totalCount}</span>
+          </div>
+          <span class="lib-util-label">Starred</span>
+        </button>
+
+        <button type="button" id="libUtilTileNotes" class="lib-utility-tile util-notes ${subNotesTel.totalCount === 0 ? "is-muted" : ""} ${activeLibTopicKey === "__notes__" ? "active-utility" : ""}" onclick="selectLibTopic('__notes__')" title="${activeSubject} Notes & Rules (${subNotesTel.totalCount})">
+          <div class="lib-util-metric-row">
+            <span class="lib-util-icon">${notesUtilSvg}</span>
+            <span class="lib-util-count" id="libUtilNotesCount">${subNotesTel.totalCount}</span>
+          </div>
+          <span class="lib-util-label">Notes</span>
+        </button>
       </div>
     `;
+
   }
 
-  let starredVaultRowHtml = "";
-  if (hasStarredVault) {
-    const isActive = activeLibTopicKey === "__starred__";
-    const totalStarChunks = Math.max(1, Math.ceil(starTel.totalCount / 25));
-    starredVaultRowHtml = `
-      <div class="yt-folder-row theme-starred starred-folder-row ${isActive ? "active-yt-playlist" : ""}" data-topic-enc="__starred__" onclick="handleLibFolderRowClick(this)">
-        <div class="yt-thumb-stack">
-          <div class="yt-stack-tab-1"></div>
-          <div class="yt-stack-tab-2"></div>
-          <div class="yt-thumb-cover">
-            <span>⭐</span>
-            <span class="yt-thumb-badge">${starTel.totalCount} Qs</span>
-          </div>
-        </div>
-        <div class="yt-folder-info">
-          <div class="yt-folder-name">${activeSubject} Starred Vault</div>
-          <div class="yt-folder-meta">${starTel.totalCount} Starred (${totalStarChunks} ${totalStarChunks > 1 ? "Sets" : "Set"})</div>
-        </div>
-      </div>
-    `;
-  }
-
-  let notesVaultRowHtml = "";
-  if (hasNotesVault) {
-    const isActive = activeLibTopicKey === "__notes__";
-    const notesMetaText = subNotesTel.totalCount > 0
-      ? `${subNotesTel.totalCount} ${subNotesTel.totalCount === 1 ? "Note" : "Notes"} • Rules & Tricks`
-      : `Add Grammar Rules & Tricks`;
-    notesVaultRowHtml = `
-      <div class="yt-folder-row theme-notes notes-folder-row ${isActive ? "active-yt-playlist" : ""}" data-topic-enc="__notes__" onclick="handleLibFolderRowClick(this)">
-        <div class="yt-thumb-stack">
-          <div class="yt-stack-tab-1"></div>
-          <div class="yt-stack-tab-2"></div>
-          <div class="yt-thumb-cover">
-            <span>📝</span>
-            <span class="yt-thumb-badge">${subNotesTel.totalCount} ${subNotesTel.totalCount === 1 ? "note" : "notes"}</span>
-          </div>
-        </div>
-        <div class="yt-folder-info">
-          <div class="yt-folder-name">${activeSubject} Notes</div>
-          <div class="yt-folder-meta">${notesMetaText}</div>
-        </div>
-      </div>
-    `;
-  }
 
   const topicRowsHtml = topicEntries.map(t => {
     const isDone = t.sets.length > 0 && t.pct >= 100;
@@ -7223,8 +7193,8 @@ function renderTopicSets() {
     `;
   } else if (activeLibTopicKey === "__starred__" && hasStarredVault) {
     const CHUNK_SIZE = 25;
-    const pool = starTel.filteredStarred;
-    const totalChunks = Math.max(1, Math.ceil(pool.length / CHUNK_SIZE));
+    const pool = starTel.filteredStarred || [];
+    const totalChunks = pool.length > 0 ? Math.ceil(pool.length / CHUNK_SIZE) : 0;
     const safeFilterEsc = activeStarredTopicFilter.replace(/'/g, "\\'");
     let starTilesHtml = "";
 
@@ -7270,23 +7240,24 @@ function renderTopicSets() {
           <div class="yt-stage-title-stack">
             <span class="yt-stage-eyebrow">CURATED BOOKMARKS</span>
             <h3 class="yt-stage-title">${activeSubject} Starred Vault</h3>
-            <span class="yt-stage-sub">${starTel.filteredCount} Starred Questions • ${totalChunks} ${totalChunks > 1 ? "Sets" : "Set"}</span>
+            <span class="yt-stage-sub">${starTel.filteredCount} Starred Questions${totalChunks > 0 ? ` • ${totalChunks} ${totalChunks > 1 ? "Sets" : "Set"}` : ""}</span>
           </div>
         </div>
-        <div class="yt-stage-actions">
-          <button type="button" class="btn-yt-play-all" onclick="openMissionBriefingModal(-4, false, 0, '${safeFilterEsc}')">▶ Drill Starred</button>
-        </div>
+        ${pool.length > 0 ? `<div class="yt-stage-actions"><button type="button" class="btn-yt-play-all" onclick="openMissionBriefingModal(-4, false, 0, '${safeFilterEsc}')">▶ Drill Starred</button></div>` : ""}
       </div>
-      <div class="yt-stage-filter-bar">
-        <div class="yt-stage-filter-chips">
-          <button type="button" class="yt-chip ${activeStarredTopicFilter === "all" ? "active" : ""}" onclick="setStarredVaultTopicFilter('all')">All (${starTel.totalCount})</button>
-          ${topicChipsHtml}
+      ${starTel.totalCount > 0 ? `
+        <div class="yt-stage-filter-bar">
+          <div class="yt-stage-filter-chips">
+            <button type="button" class="yt-chip ${activeStarredTopicFilter === "all" ? "active" : ""}" onclick="setStarredVaultTopicFilter('all')">All (${starTel.totalCount})</button>
+            ${topicChipsHtml}
+          </div>
         </div>
-      </div>
+      ` : ""}
       <div class="yt-stage-grid sets-card-grid">
-        ${starTilesHtml}
+        ${starTilesHtml || `<div style="text-align:center; padding:32px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">No starred questions in <strong>${escapeHtmlText(activeSubject)}</strong> yet. Tap <strong>☆</strong> (or double-tap) on any question while studying to bookmark it here.</div>`}
       </div>
     `;
+
   } else if (activeLibTopicKey === "__notes__" && hasNotesVault) {
     stageContentHtml = buildSubjectNotesStageHtml(activeSubject, stageTopBarHtml);
   } else {
@@ -7383,14 +7354,12 @@ function renderTopicSets() {
   container.innerHTML = `
     <div class="yt-lib-deck ${isMobileTopicNow ? "mobile-topic-open" : ""}">
       <aside class="yt-lib-rail">
+        ${utilityStripHtml}
         <div class="yt-lib-rail-meta">
           <span>Sub-Topics (${topicEntries.length})</span>
           <span>${filtered.length} Sets</span>
         </div>
         <div class="yt-folder-list">
-          ${vaultRowHtml}
-          ${starredVaultRowHtml}
-          ${notesVaultRowHtml}
           ${topicRowsHtml}
         </div>
       </aside>
@@ -7399,6 +7368,7 @@ function renderTopicSets() {
       </section>
     </div>
   `;
+
 
   if (libTopicSearchQuery) filterLibTopicStageSets(libTopicSearchQuery);
 }
@@ -11262,18 +11232,12 @@ function syncSubjectNotesStageInPlace(subName) {
   if (clearBtn) clearBtn.style.display = activeNotesSearchQuery ? "inline-flex" : "none";
   cardsHost.innerHTML = cardsHtml;
 
-  // Keep left rail Notes folder badge in sync without rebuilding rail
-  const railRow = document.querySelector(".yt-lib-rail .notes-folder-row");
-  if (railRow) {
-    const badge = railRow.querySelector(".yt-thumb-badge");
-    const meta = railRow.querySelector(".yt-folder-meta");
-    if (badge) badge.innerText = `${tel.totalCount} ${tel.totalCount === 1 ? "note" : "notes"}`;
-    if (meta) {
-      meta.innerText = tel.totalCount > 0
-        ? `${tel.totalCount} ${tel.totalCount === 1 ? "Note" : "Notes"} • Rules & Tricks`
-        : "Add Grammar Rules & Tricks";
-    }
-  }
+  // Keep compact utility Notes tile count in sync without rebuilding rail
+  const utilNotesTile = document.getElementById("libUtilTileNotes");
+  const utilNotesCount = document.getElementById("libUtilNotesCount");
+  if (utilNotesCount) utilNotesCount.innerText = String(tel.totalCount);
+  if (utilNotesTile) utilNotesTile.classList.toggle("is-muted", tel.totalCount === 0);
+
   return true;
 }
 

@@ -604,15 +604,73 @@ body.dark-theme .set-meta-pin-tag { color: #f87171 !important; }
 .theme-topic .yt-thumb-cover { background: rgba(37, 99, 235, 0.11); border-color: rgba(37, 99, 235, 0.26); color: var(--tcs-blue-accent); box-shadow: none; }
 .theme-topic-done .yt-stack-tab-1, .theme-topic-done .yt-stack-tab-2 { background: rgba(22, 163, 74, 0.34); }
 .theme-topic-done .yt-thumb-cover { background: rgba(22, 163, 74, 0.12); border-color: rgba(22, 163, 74, 0.28); color: var(--success-dark); box-shadow: none; }
-.theme-vault .yt-stack-tab-1, .theme-vault .yt-stack-tab-2 { background: rgba(225, 29, 72, 0.34); }
-.theme-vault .yt-thumb-cover { background: rgba(225, 29, 72, 0.11); border-color: rgba(225, 29, 72, 0.28); color: var(--danger-dark); box-shadow: none; }
-.yt-folder-row.vault-folder-row { border-left: 3.5px solid #e11d48; }
-.yt-folder-row.vault-folder-row.is-clean { border-left-color: var(--success); }
-.yt-folder-row.starred-folder-row { border-left: 3.5px solid #f59e0b; }
-.theme-notes .yt-stack-tab-1, .theme-notes .yt-stack-tab-2 { background: rgba(16, 185, 129, 0.34); }
-.theme-notes .yt-thumb-cover { background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.28); color: var(--mode-read-color); box-shadow: none; }
-.yt-folder-row.notes-folder-row { border-left: 3.5px solid var(--mode-read-color); }
-.yt-watchlater-hero.hero-notes { background: linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, var(--bg-surface-elevated) 62%, var(--bg-panel) 100%); border-color: var(--mode-read-border); }.yt-watchlater-hero.hero-topic { background: linear-gradient(135deg, rgba(37, 99, 235, 0.14) 0%, var(--bg-surface-elevated) 62%, var(--bg-panel) 100%); border-color: var(--tcs-blue-border-subtle); }
+/* 🎛️ UNIFIED SEGMENTED COMMAND DOCK (MISTAKES • STARRED • NOTES) */
+.lib-utility-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; width: 100%; margin-bottom: 6px; border-radius: 12px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); box-sizing: border-box; }
+body.dark-theme .lib-utility-strip { background: rgba(15, 23, 42, 0.72); }
+
+.lib-utility-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 8px 6px 7px 6px; border-radius: 8px; background: transparent; border: 1px solid transparent; color: var(--text-main); text-align: center; cursor: pointer; min-width: 0; font-family: var(--font-family); transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease; user-select: none; -webkit-tap-highlight-color: transparent; }
+.lib-utility-tile:active { transform: scale(0.97); }
+
+/* Subtle Hardware Hairline Dividers (Auto-hide next to hovered/active segment) */
+.lib-utility-tile:not(:last-child)::after { content: ""; position: absolute; right: -2.5px; top: 22%; bottom: 22%; width: 1px; background: var(--border-color); opacity: 0.7; pointer-events: none; transition: opacity 0.14s ease; }
+.lib-utility-tile.active-utility::after,
+.lib-utility-tile:hover::after,
+.lib-utility-tile:has(+ .active-utility)::after,
+.lib-utility-tile:has(+ :hover)::after { opacity: 0; }
+
+@media (hover: hover) and (pointer: fine) {
+  .lib-utility-tile:not(.active-utility):hover { background: var(--bg-panel); border-color: var(--border-color); box-shadow: var(--shadow-sm); }
+}
+
+.lib-util-metric-row { display: inline-flex; align-items: center; justify-content: center; gap: 5px; line-height: 1; max-width: 100%; }
+.lib-util-icon { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--text-muted); opacity: 0.78; transition: color 0.16s ease, opacity 0.16s ease; }
+.lib-util-icon svg { width: 14px; height: 14px; display: block; }
+.lib-util-count { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 800; color: var(--text-main); letter-spacing: -0.3px; line-height: 1.05; }
+.lib-util-unit { font-family: var(--font-mono); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.25px; color: var(--danger-dark); opacity: 0.85; align-self: flex-end; margin-bottom: 1.5px; }
+.lib-util-label { font-size: 10.5px; font-weight: 700; color: var(--text-muted); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; letter-spacing: 0.1px; transition: color 0.15s ease; }
+
+/* Subtle Corner Beacon Dot (Only when Mistakes are Due) */
+.lib-util-alert-dot { position: absolute; top: 6px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--bg-surface-elevated); pointer-events: none; }
+
+/* Restrained Semantic Accents (Zero Background Clutter) */
+.lib-utility-tile.util-vault.is-alert .lib-util-icon,
+.lib-utility-tile.util-vault.is-alert .lib-util-count { color: var(--danger-dark); opacity: 1; }
+.lib-utility-tile.util-vault.is-clean .lib-util-icon { color: var(--success-dark); opacity: 1; }
+.lib-utility-tile.util-starred:not(.is-muted) .lib-util-icon { color: #f59e0b; opacity: 1; }
+body.dark-theme .lib-utility-tile.util-starred:not(.is-muted) .lib-util-icon { color: #fbbf24; }
+.lib-utility-tile.util-notes:not(.is-muted) .lib-util-icon { color: var(--mode-read-color); opacity: 1; }
+
+/* Quiet Zero State */
+.lib-utility-tile.is-muted .lib-util-count { color: var(--text-muted); font-weight: 700; opacity: 0.72; }
+.lib-utility-tile.is-muted .lib-util-icon { opacity: 0.55; }
+
+/* Active Segment (Elevated Card + Crisp 2.5px Bottom Indicator Bar) */
+.lib-utility-tile.active-utility { background: var(--bg-panel); border-color: var(--border-color); box-shadow: 0 2px 7px rgba(15, 23, 42, 0.08); }
+body.dark-theme .lib-utility-tile.active-utility { background: var(--bg-panel); border-color: var(--border-hover); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.38); }
+.lib-utility-tile.active-utility .lib-util-label { color: var(--text-main); font-weight: 800; }
+.lib-utility-tile.active-utility .lib-util-alert-dot { box-shadow: 0 0 0 2px var(--bg-panel); }
+.lib-utility-tile.active-utility::before { content: ""; position: absolute; left: 26%; right: 26%; bottom: 0; height: 2.5px; border-radius: 3px 3px 0 0; }
+.lib-utility-tile.util-vault.active-utility::before { background: var(--danger-dark); }
+.lib-utility-tile.util-vault.is-clean.active-utility::before,
+.lib-utility-tile.util-vault.is-muted.active-utility::before { background: var(--success-dark); }
+.lib-utility-tile.util-starred.active-utility::before { background: #f59e0b; }
+.lib-utility-tile.util-notes.active-utility::before { background: var(--mode-read-color); }
+
+/* Mobile List View Polish (No stale split-view highlight on rail) */
+@media screen and (max-width: 768px) {
+  .lib-utility-strip { background: var(--bg-panel); padding: 4px; box-shadow: var(--shadow-sm); }
+  body.dark-theme .lib-utility-strip { background: var(--bg-panel); }
+  .lib-utility-tile { padding: 9px 6px 8px 6px; }
+  .lib-utility-tile.active-utility { background: transparent; border-color: transparent; box-shadow: none; }
+  .lib-utility-tile.active-utility::before { display: none; }
+  .lib-utility-tile.active-utility .lib-util-label { color: var(--text-muted); font-weight: 700; }
+  .lib-utility-tile.active-utility::after,
+  .lib-utility-tile:has(+ .active-utility)::after { opacity: 0.7; }
+  .lib-util-alert-dot { box-shadow: 0 0 0 2px var(--bg-panel); }
+}
+
+.yt-watchlater-hero.hero-notes { background: linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, var(--bg-surface-elevated) 62%, var(--bg-panel) 100%); border-color: var(--mode-read-border); }
+.yt-watchlater-hero.hero-topic { background: linear-gradient(135deg, rgba(37, 99, 235, 0.14) 0%, var(--bg-surface-elevated) 62%, var(--bg-panel) 100%); border-color: var(--tcs-blue-border-subtle); }
 .yt-watchlater-hero.hero-topic-done { background: linear-gradient(135deg, rgba(22, 163, 74, 0.15) 0%, var(--bg-surface-elevated) 62%, var(--bg-panel) 100%); border-color: var(--success-border); }
 .yt-watchlater-hero.hero-vault { background: linear-gradient(135deg, rgba(225, 29, 72, 0.14) 0%, var(--bg-surface-elevated) 62%, var(--bg-panel) 100%); border-color: rgba(225, 29, 72, 0.3); }
 .yt-watchlater-hero.hero-vault.is-clean { background: linear-gradient(135deg, rgba(22, 163, 74, 0.14) 0%, var(--bg-surface-elevated) 62%, var(--bg-panel) 100%); border-color: var(--success-border); }
