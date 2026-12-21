@@ -976,7 +976,7 @@ body.dark-theme #deletePlaylistConfirmModal .notice-icon-badge { background: rgb
 .exam-progress-fill { width: 0%; height: 100%; background: var(--tcs-blue-accent); transition: width 0.3s ease; }
 .tcs-sub-bar { background-color: var(--tcs-sub-bar-bg); color: #ffffff; display: flex; justify-content: space-between; align-items: center; padding: 0 16px; height: 36px; }
 .tcs-sub-left { display: flex; align-items: center; min-width: 0; flex: 1; }
-.mobile-exam-title { font-size: 12.5px; font-weight: 700; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
+.mobile-exam-title { display: block; font-size: 12.5px; font-weight: 700; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
 .section-tabs-wrap { display: flex; gap: 4px; align-items: center; overflow-x: auto; scrollbar-width: none; }
 .section-tabs-wrap::-webkit-scrollbar { display: none; }
 .section-tab { background: transparent; color: rgba(255, 255, 255, 0.72); border: none; font-size: 12.5px; font-weight: 700; padding: 8px 13px; border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap; transition: all 0.15s ease; }
@@ -1968,8 +1968,10 @@ body.dark-theme .btn-notes-ws-new { color: #0f172a; }
 .notes-ws-desk-search:focus-within { width: 290px; }
 
 .notes-ws-filters-dock { padding: 10px 18px; border-bottom: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 7px; background: var(--bg-panel); flex-shrink: 0; }
-.notes-ws-chip-row { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.notes-ws-chip-row { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; width: 100%; }
 .notes-ws-chip-row::-webkit-scrollbar { display: none; }
+.notes-ws-chip-row .yt-chip { flex-shrink: 0; }
+#notesWsTopicHost:empty { display: none; }
 .notes-ws-topic-row .yt-chip { padding: 4px 10px; font-size: 11px; }
 
 .notes-ws-list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px calc(var(--safe-bottom) + 28px) 18px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--border-color) transparent; }
@@ -1987,7 +1989,6 @@ body.dark-theme .btn-notes-ws-new { color: #0f172a; }
   /* --- Global Shell, Header & Bottom Navigation --- */
   body.portal-body { height: 100dvh; overflow-x: hidden; }
   .hide-on-mobile, .hide-on-tiny, .desktop-nav-tabs { display: none !important; }
-  .hide-on-desktop { display: block !important; }
   .login-industrial-card { width: 92%; padding: 22px; margin: auto 0; }
 
   .dash-top-bar { padding: 6px 10px !important; height: 52px !important; gap: 6px !important; }
