@@ -609,7 +609,7 @@ window.jumpToPinnedSubtopic = function(subName, topicName) {
 // 🚀 PRE-FLIGHT MISSION BRIEFING, SHUFFLE & SPRINT STATE (DEFAULT: OFF)
 let activeBriefingTestId = null;
 let activeMistakeChunkIndex = 0;
-let isShuffleEnabled = true;
+let isShuffleEnabled = false;
 let selectedSprintSeconds = 0;
 let sprintQuestionMaxSeconds = 0;
 let examStartTimestamp = 0;
@@ -4988,7 +4988,7 @@ function buildStageTopBarHtml({
       </div>
       <div class="yt-stage-search-wrap ${isOpen ? "open" : ""}" id="${wrapId}">
         ${searchSvg}
-        <input type="text" id="${inputId}" class="yt-stage-search-input" placeholder="${placeholder}" value="${query.replace(/"/g, "&quot;")}" oninput="${oninputFn}(this.value)" />
+        <input type="text" id="${inputId}" class="yt-stage-search-input" placeholder="${placeholder}" value="${query.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${oninputFn}(this.value)" />
         <button type="button" class="btn-yt-search-clear" onclick="${closeOnclick}" title="Close Search">✕</button>
       </div>
       <div class="yt-stage-topbar-right">
@@ -5024,7 +5024,7 @@ function buildStageFilterBarHtml({
       </div>
       <div class="yt-filter-search-pill">
         ${searchSvg}
-        <input type="text" id="${deskInputId}" class="yt-filter-search-input" placeholder="Search sets..." value="${safeQuery.replace(/"/g, "&quot;")}" oninput="${filterSearchFnName}(this.value)" />
+        <input type="text" id="${deskInputId}" class="yt-filter-search-input" placeholder="Search sets..." value="${safeQuery.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${filterSearchFnName}(this.value)" />
         <button type="button" class="btn-yt-filter-clear" id="${deskClearId}" style="display:${safeQuery ? "inline-flex" : "none"};" onclick="${clearSearchFnName}()" title="Clear Search">✕</button>
       </div>
     </div>
@@ -6577,7 +6577,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
         <div class="hub-control-top">
           <div class="hub-search-pill">
             ${searchIconSvg}
-            <input type="text" id="hubSubjectSearchInput" class="hub-search-input" placeholder="Search subjects, topics, or sets..." value="${hubSubjectSearchQuery.replace(/"/g, "&quot;")}" onfocus="setHubSearchFocusState(true)" onblur="setHubSearchFocusState(false)" onkeydown="if(event.key==='Enter'||event.key==='Escape'){this.blur();}" oninput="filterHubSubjects(this.value)" />
+            <input type="text" id="hubSubjectSearchInput" class="hub-search-input" placeholder="Search subjects, topics, or sets..." value="${hubSubjectSearchQuery.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" onfocus="setHubSearchFocusState(true)" onblur="setHubSearchFocusState(false)" onkeydown="if(event.key==='Enter'||event.key==='Escape'){this.blur();}" oninput="filterHubSubjects(this.value)" />
             <button type="button" class="btn-hub-search-clear" id="btnHubSearchClear" style="display:${hubSubjectSearchQuery.trim() ? "inline-flex" : "none"};" onmousedown="event.preventDefault()" onclick="clearHubSubjectSearch()" title="Clear">✕</button>
           </div>
           <button type="button" id="btnHubViewToggleMob" class="btn-hub-view-single" onclick="toggleSubjectHubViewMode()" title="${viewMode === "compact" ? "Switch to Grid View" : "Switch to List View"}" aria-label="Toggle Subject View">${viewMode === "compact" ? gridIconSvg : listIconSvg}</button>
@@ -11530,7 +11530,7 @@ function buildSubjectNotesStageHtml(subName, stageTopBarHtml) {
         <div class="yt-stage-filter-chips" id="subjectNotesTagChips">${tagChipsHtml}</div>
         <div class="yt-filter-search-pill">
           ${searchSvg}
-          <input type="text" id="inputSubNotesSearch" class="yt-filter-search-input" placeholder="Search notes..." value="${escapeHtmlText(activeNotesSearchQuery)}" oninput="filterSubjectNotesSearch(this.value)" />
+          <input type="text" id="inputSubNotesSearch" class="yt-filter-search-input" placeholder="Search notes..." value="${escapeHtmlText(activeNotesSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterSubjectNotesSearch(this.value)" />
           <button type="button" id="btnSubNotesSearchClear" class="btn-yt-filter-clear" style="display:${activeNotesSearchQuery ? "inline-flex" : "none"};" onclick="clearSubjectNotesSearch()" title="Clear">✕</button>
         </div>
       </div>
@@ -11884,7 +11884,7 @@ function renderMyNotesWorkspace(preserveSearchFocus = false) {
           </div>
           <div class="yt-filter-search-pill notes-ws-desk-search">
             ${getSearchIconSvg(15)}
-            <input type="text" id="inputNotesWsSearchDesk" class="yt-filter-search-input" placeholder="Search rules, tricks, topics..." value="${escapeHtmlText(myNotesModalSearchQuery)}" oninput="filterMyNotesModalSearch(this.value)" />
+            <input type="text" id="inputNotesWsSearchDesk" class="yt-filter-search-input" placeholder="Search rules, tricks, topics..." value="${escapeHtmlText(myNotesModalSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterMyNotesModalSearch(this.value)" />
             <button type="button" class="btn-yt-filter-clear" id="btnNotesWsDeskClear" style="display:${myNotesModalSearchQuery.trim() ? "inline-flex" : "none"};" onclick="clearNotesWsDeskSearch()" title="Clear">✕</button>
           </div>
         </div>
@@ -13253,7 +13253,7 @@ function renderAuditQueueModalBody() {
     </div>
     ${allList.length > 0 ? `
       <div class="audit-queue-controls">
-        <input type="text" id="inputAuditQueueSearch" class="audit-search-input" placeholder="Search subject, topic, set or question..." value="${auditQueueSearchQuery.replace(/"/g, "&quot;")}" oninput="filterAuditQueueSearch(this.value)" />
+        <input type="text" id="inputAuditQueueSearch" class="audit-search-input" placeholder="Search subject, topic, set or question..." value="${auditQueueSearchQuery.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterAuditQueueSearch(this.value)" />
         <div class="audit-filter-chips">
           <button type="button" class="yt-chip ${auditQueueFilter === "all" ? "active" : ""}" onclick="setAuditQueueFilter('all')">All (${allList.length})</button>
           ${reasonChipsHtml}

@@ -336,7 +336,7 @@
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
           </span>
-          <input type="text" id="topicSearchInput" class="masthead-search-input" placeholder="Search sets or topics (e.g. Set 14, Kiran)..." autocomplete="off">
+          <input type="text" id="topicSearchInput" class="masthead-search-input" placeholder="Search sets or topics (e.g. Set 14, Kiran)..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
           <button type="button" class="btn-masthead-close-search" id="btnCloseSearch" onclick="toggleMastheadSearch(false)" title="Close Search">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1028,7 +1028,7 @@
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
         </span>
-        <input type="text" id="inputNotesWsSearchMob" class="masthead-search-input" placeholder="Search rules, tricks, topics..." autocomplete="off" oninput="filterMyNotesModalSearch(this.value)">
+        <input type="text" id="inputNotesWsSearchMob" class="masthead-search-input" placeholder="Search rules, tricks, topics..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterMyNotesModalSearch(this.value)">
         <button type="button" class="btn-masthead-close-search" onclick="toggleNotesWsSearch(false)" title="Close Search">✕</button>
       </div>
     </header>
@@ -1093,7 +1093,7 @@
           </div>
         </div>
         <label class="pref-toggle-switch" for="toggleShuffleMode" title="Toggle Question Shuffle">
-          <input type="checkbox" id="toggleShuffleMode" checked onchange="toggleShuffleSetting(this.checked)">
+          <input type="checkbox" id="toggleShuffleMode" onchange="toggleShuffleSetting(this.checked)">
           <span class="pref-toggle-slider"></span>
         </label>
       </div>
@@ -1455,7 +1455,7 @@
       </div>
 
       <label class="compact-switch">
-        <input type="checkbox" id="togglePracticeSwitchShuffle" checked onchange="toggleShuffleSetting(this.checked)">
+        <input type="checkbox" id="togglePracticeSwitchShuffle" onchange="toggleShuffleSetting(this.checked)">
         <span class="compact-slider"></span>
       </label>
     </div>
