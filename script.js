@@ -634,6 +634,7 @@ function getSprintQuestionDuration(q, baseSeconds) {
 
 // 🚀 IN-MEMORY CACHE & O(1) INDEXES (PREVENTS DUPLICATE RPC & LINEAR SCANS)
 let cachedBoosterPool = null;
+let cachedBoosterKey = "";
 let lastBoosterFetchTime = 0;
 let catalogMap = new Map();
 let catalogBySubjectMap = new Map();
@@ -3831,13 +3832,19 @@ async function compileMasteryBoosterPool(maxLimit = 25, forceRefresh = false, al
   const todayStr = getLocalDateString();
   const dailyCacheKey = `daily_booster_pool_${roll}_${todayStr}`;
 
+  if (cachedBoosterKey === dailyCacheKey && Array.isArray(cachedBoosterPool) && cachedBoosterPool.length > 0) {
+    return cachedBoosterPool.slice(0, maxLimit);
+  }
+
   // 1. 0ms Local Device Cache (Mon-Sat 25 Qs & Sunday 100 Qs दोनों के लिए)
   const lockedDailyPool = appStorage.getJSON(dailyCacheKey, null);
   if (Array.isArray(lockedDailyPool) && lockedDailyPool.length > 0) {
     cachedBoosterPool = lockedDailyPool;
+    cachedBoosterKey = dailyCacheKey;
     lastBoosterFetchTime = Date.now();
     return lockedDailyPool.slice(0, maxLimit);
   }
+
 
   // 2. Single Atomic PostgreSQL RPC Call (Mobile <-> PC 100% Synced)
   try {
@@ -3865,6 +3872,7 @@ async function compileMasteryBoosterPool(maxLimit = 25, forceRefresh = false, al
       });
 
       cachedBoosterPool = result;
+      cachedBoosterKey = dailyCacheKey;
       lastBoosterFetchTime = Date.now();
 
       try {
@@ -6892,6 +6900,7 @@ window.closeMobileLibTopicStage = function(fromPopState = false) {
   }
   isMobileLibTopicOpen = false;
   libTopicSearchQuery = "";
+  activeNotesSearchQuery = "";
   isLibTopicSearchOpen = false;
   document.body.classList.remove("mobile-lib-topic-active");
   renderTopicSets();
@@ -6903,7 +6912,12 @@ window.setLibStageFilter = function(filterKey) {
   renderTopicSets();
 };
 
-window.toggleLibTopicSearch = (openState) => toggleStageSearchByScope("library", openState);
+window.toggleLibTopicSearch = (openState) => {
+  toggleStageSearchByScope("library", openState);
+  if (activeLibTopicKey === "__notes__" && !isLibTopicSearchOpen && activeNotesSearchQuery) {
+    filterSubjectNotesSearch("");
+  }
+};
 window.clearDeskLibTopicSearch = () => clearDeskStageSearchByScope("library");
 window.filterLibTopicStageSets = (rawQuery) => {
   if (activeLibTopicKey === "__notes__") return filterSubjectNotesSearch(rawQuery);
@@ -7193,19 +7207,21 @@ function renderTopicSets() {
     `;
   }).join("");
   const searchSvg = getSearchIconSvg(17);
+  const isNotesTab = activeLibTopicKey === "__notes__";
   const stageTopBarHtml = buildStageTopBarHtml({
     isOpen: isLibTopicSearchOpen,
     wrapId: "ytLibTopicSearchWrap",
     inputId: "ytLibTopicSearchInput",
     openBtnId: "btnYtLibTopicSearchOpen",
-    placeholder: "Search sets in this sub-topic...",
-    query: libTopicSearchQuery,
+    placeholder: isNotesTab ? `Search ${activeSubject} notes...` : "Search sets in this sub-topic...",
+    query: isNotesTab ? activeNotesSearchQuery : libTopicSearchQuery,
     backOnclick: "closeMobileLibTopicStage()",
     backTitle: "Back to Sub-Topics",
     oninputFn: "filterLibTopicStageSets",
     closeOnclick: "toggleLibTopicSearch(false)",
     openOnclick: "toggleLibTopicSearch(true)"
   });
+
 
   let stageContentHtml = "";
   if (activeLibTopicKey === "__vault__" && hasVault) {
@@ -11350,6 +11366,10 @@ function buildNoteStripRowHtml(rec, contextLabel = "") {
     ? `${rec.subject} › ${rec.topic}${dateStr ? ` • ${dateStr}` : ""}`
     : `${rec.test_title ? `${rec.test_title}${rec.question_number ? ` • Q.${rec.question_number}` : ""}` : `Linked Q #${rec.question_id}`}`;
 
+  const footHintText = isStandalone
+    ? [rec.tag ? rec.tag.toUpperCase() : "", dateStr].filter(Boolean).join(" · ")
+    : [rec.test_title || "", dateStr].filter(Boolean).join(" · ");
+
   const qChipHtml = !isStandalone
     ? `<span class="note-strip-q-tag">${rec.question_number ? `Q.${rec.question_number}` : "Q"}</span>`
     : "";
@@ -11362,27 +11382,24 @@ function buildNoteStripRowHtml(rec, contextLabel = "") {
 
   const needsHeaderRow = Boolean(rec.title || qChipHtml || ctxHtml || isPinned);
   const mainInnerHtml = needsHeaderRow
-    ? `
-      <div class="note-strip-head">
-        <span class="note-strip-glyph">${tagSvg}</span>
-        ${rec.title ? `<span class="note-strip-title">${escapeHtmlText(rec.title)}</span>` : ""}
-        ${qChipHtml}
-        ${ctxHtml}
-        ${pinHtml}
-      </div>
-      <div class="note-strip-text">${formatNoteRichText(rec.note_text)}</div>
-    `
-    : `
-      <div class="note-strip-inline-body">
-        <span class="note-strip-glyph">${tagSvg}</span>
-        <div class="note-strip-text">${formatNoteRichText(rec.note_text)}</div>
-      </div>
-    `;
+    ? `<div class="note-strip-head">
+         <span class="note-strip-glyph">${tagSvg}</span>
+         ${rec.title ? `<span class="note-strip-title">${escapeHtmlText(rec.title)}</span>` : ""}
+         ${qChipHtml}
+         ${ctxHtml}
+         ${pinHtml}
+       </div>
+       <div class="note-strip-text">${formatNoteRichText(rec.note_text)}</div>`
+    : `<div class="note-strip-inline-body">
+         <span class="note-strip-glyph">${tagSvg}</span>
+         <div class="note-strip-text">${formatNoteRichText(rec.note_text)}</div>
+       </div>`;
 
   return `
     <div class="note-strip-row ${tagCls} ${isPinned ? "is-pinned-note" : ""}" onclick="toggleNoteStripExpand(this, event)">
       <div class="note-strip-main">
         ${mainInnerHtml}
+        ${footHintText ? `<div class="note-strip-foot-hint">${escapeHtmlText(footHintText)}</div>` : ""}
         <div class="note-strip-expanded-bar">
           <span class="note-strip-origin-path" title="${escapeHtmlText(originText)}">${escapeHtmlText(originText)}</span>
           <div class="note-strip-inline-actions">
@@ -11395,6 +11412,7 @@ function buildNoteStripRowHtml(rec, contextLabel = "") {
     </div>
   `;
 }
+
 
 function buildGroupedNotesStreamHtml(notesList, groupByMode = "topic") {
   const list = notesList || [];
@@ -11468,8 +11486,17 @@ function buildGroupedNotesStreamHtml(notesList, groupByMode = "topic") {
 
 function compileSubjectNotesViewData(subName) {
   const tel = getSubjectNotesTelemetry(subName);
-  const q = activeNotesSearchQuery.trim().toLowerCase();
+  const safeSubEnc = encodeURIComponent(subName);
 
+  // Reset stale topic filter if that topic no longer has notes
+  if (
+    activeNotesTopicFilter !== "all" &&
+    !tel.topicCounts.some(tc => tc.topic.toLowerCase() === activeNotesTopicFilter.toLowerCase())
+  ) {
+    activeNotesTopicFilter = "all";
+  }
+
+  const q = activeNotesSearchQuery.trim().toLowerCase();
   const filtered = tel.allNotes.filter(n => {
     const matchTag = activeNotesTagFilter === "all" || n.tag === activeNotesTagFilter;
     const matchTopic = activeNotesTopicFilter === "all" || (n.topic || "").toLowerCase() === activeNotesTopicFilter.toLowerCase();
@@ -11478,63 +11505,70 @@ function compileSubjectNotesViewData(subName) {
     return matchTag && matchTopic && matchSearch;
   });
 
-  const tagChipsHtml = [
-    `<button type="button" class="yt-chip ${activeNotesTagFilter === "all" ? "active" : ""}" onclick="setSubjectNotesTagFilter('all')">All (${tel.totalCount})</button>`,
-    ...NOTE_TAGS.map(t => {
-      const cnt = tel.allNotes.filter(n => n.tag === t.key).length;
-      return `<button type="button" class="yt-chip ${activeNotesTagFilter === t.key ? "active" : ""}" onclick="setSubjectNotesTagFilter('${t.key}')">${t.icon}<span>${t.label}${cnt > 0 ? ` (${cnt})` : ""}</span></button>`;
-    })
-  ].join("");
+  // Auto-hide 0-count tags; collapse entire tag row if no notes are tagged
+  const activeTagCounts = NOTE_TAGS
+    .map(t => ({ ...t, cnt: tel.allNotes.filter(n => n.tag === t.key).length }))
+    .filter(t => t.cnt > 0 || activeNotesTagFilter === t.key);
+
+  const tagChipsHtml = activeTagCounts.length > 0
+    ? [
+        `<button type="button" class="notes-micro-chip ${activeNotesTagFilter === "all" ? "active" : ""}" onclick="setSubjectNotesTagFilter('all')"><span>All Types</span><span class="micro-cnt">${tel.totalCount}</span></button>`,
+        ...activeTagCounts.map(t =>
+          `<button type="button" class="notes-micro-chip ${activeNotesTagFilter === t.key ? "active" : ""}" onclick="setSubjectNotesTagFilter('${t.key}')">${t.icon}<span>${t.label}</span><span class="micro-cnt">${t.cnt}</span></button>`
+        )
+      ].join("")
+    : "";
 
   const topicChipsHtml = tel.topicCounts.length > 1
-    ? `<button type="button" class="yt-chip ${activeNotesTopicFilter === "all" ? "active" : ""}" onclick="setSubjectNotesTopicFilter('all')">All Topics</button>` +
+    ? `<button type="button" class="notes-micro-chip ${activeNotesTopicFilter === "all" ? "active" : ""}" onclick="setSubjectNotesTopicFilter('all')">All Topics</button>` +
       tel.topicCounts.map(tc => {
         const isAct = activeNotesTopicFilter.toLowerCase() === tc.topic.toLowerCase();
-        return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setSubjectNotesTopicFilter(decodeURIComponent('${encodeURIComponent(tc.topic)}'))">${escapeHtmlText(tc.topic)} (${tc.count})</button>`;
+        return `<button type="button" class="notes-micro-chip ${isAct ? "active" : ""}" onclick="setSubjectNotesTopicFilter(decodeURIComponent('${encodeURIComponent(tc.topic)}'))"><span>${escapeHtmlText(tc.topic)}</span><span class="micro-cnt">${tc.count}</span></button>`;
       }).join("")
     : "";
 
+  const hasSubFilters = Boolean(tagChipsHtml || topicChipsHtml);
+
   const cardsHtml = filtered.length > 0
     ? buildGroupedNotesStreamHtml(filtered, "topic")
-    : `<div style="text-align:center; padding:34px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600;">
-        ${tel.totalCount === 0
-          ? `No notes in <strong>${escapeHtmlText(subName)}</strong> yet. Tap <strong>+ New Note</strong> to add grammar rules, formulas, or shortcuts!`
-          : `No notes match this filter.`}
+    : `<div class="notes-ws-empty">
+        <div class="notes-ws-empty-icon">${noteIconSvg}</div>
+        <div class="notes-ws-empty-title">${tel.totalCount === 0 ? `No Notes in ${escapeHtmlText(subName)}` : "No Matching Notes"}</div>
+        <div class="notes-ws-empty-sub">${tel.totalCount === 0 ? "Save rules, formulas, or question shortcuts—they auto-file by topic." : "Clear an active filter or try a different keyword."}</div>
+        ${tel.totalCount === 0 ? `<button type="button" class="btn-notes-ws-new" style="margin-top:10px; height:34px; padding:0 14px;" onclick="openStandaloneNoteSheet(null, decodeURIComponent('${safeSubEnc}'), '')">+ Create First Note</button>` : ""}
       </div>`;
 
-  return { tel, tagChipsHtml, topicChipsHtml, cardsHtml };
+  return { tel, tagChipsHtml, topicChipsHtml, hasSubFilters, cardsHtml };
 }
 
 function buildSubjectNotesStageHtml(subName, stageTopBarHtml) {
-  const { tel, tagChipsHtml, topicChipsHtml, cardsHtml } = compileSubjectNotesViewData(subName);
+  const { tel, tagChipsHtml, topicChipsHtml, hasSubFilters, cardsHtml } = compileSubjectNotesViewData(subName);
   const safeSubEnc = encodeURIComponent(subName);
   const searchSvg = getSearchIconSvg(15);
+  const plusSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
 
   return `
     ${stageTopBarHtml}
-    <div class="yt-watchlater-hero hero-notes">
-      <div class="yt-stage-hero-left">
-        <div class="yt-hero-artwork" style="background:linear-gradient(135deg, #065f46, #10b981);">📝</div>
-        <div class="yt-stage-title-stack">
-          <span class="yt-stage-eyebrow">PERSONAL CHEAT-SHEET</span>
-          <h3 class="yt-stage-title">${escapeHtmlText(subName)} Notes</h3>
-          <span class="yt-stage-sub" id="subjectNotesHeroSub">${tel.totalCount} Total • ${tel.ruleCount} Rules • ${tel.qNoteCount} Q-Tricks</span>
+    <div class="sub-notes-header">
+      <div class="sub-notes-head-left">
+        <div class="sub-notes-icon-box">${noteIconSvg}</div>
+        <div class="sub-notes-title-stack">
+          <h3 class="sub-notes-title">${escapeHtmlText(subName)} Notes</h3>
+          <span class="sub-notes-sub" id="subjectNotesHeroSub">${tel.totalCount} ${tel.totalCount === 1 ? "Note" : "Notes"} · ${tel.ruleCount} Rules · ${tel.qNoteCount} Q-Linked</span>
         </div>
       </div>
-      <div class="yt-stage-actions">
-        <button type="button" class="btn-yt-play-all" onclick="openStandaloneNoteSheet(null, decodeURIComponent('${safeSubEnc}'), '')">+ New Note</button>
-      </div>
-    </div>
-    <div class="yt-stage-filter-bar" style="flex-direction:column; align-items:stretch; gap:8px;">
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-        <div class="yt-stage-filter-chips" id="subjectNotesTagChips">${tagChipsHtml}</div>
-        <div class="yt-filter-search-pill">
+      <div class="sub-notes-head-right">
+        <div class="yt-filter-search-pill sub-notes-search-pill">
           ${searchSvg}
           <input type="text" id="inputSubNotesSearch" class="yt-filter-search-input" placeholder="Search notes..." value="${escapeHtmlText(activeNotesSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterSubjectNotesSearch(this.value)" />
           <button type="button" id="btnSubNotesSearchClear" class="btn-yt-filter-clear" style="display:${activeNotesSearchQuery ? "inline-flex" : "none"};" onclick="clearSubjectNotesSearch()" title="Clear">✕</button>
         </div>
+        <button type="button" class="btn-notes-ws-new" id="btnSubNotesNew" onclick="openStandaloneNoteSheet(null, decodeURIComponent('${safeSubEnc}'), activeNotesTopicFilter !== 'all' ? activeNotesTopicFilter : '')">${plusSvg}<span>New</span></button>
       </div>
-      <div class="yt-stage-filter-chips" id="subjectNotesTopicChips" style="margin-top:2px; display:${topicChipsHtml ? "flex" : "none"};">${topicChipsHtml}</div>
+    </div>
+    <div class="sub-notes-subfilters ${!hasSubFilters ? "is-empty" : ""}" id="subjectNotesSubfilters">
+      <div class="notes-ws-chip-row" id="subjectNotesTagChips">${tagChipsHtml}</div>
+      <div class="notes-ws-chip-row" id="subjectNotesTopicChips">${topicChipsHtml}</div>
     </div>
     <div id="subjectNotesCardsHost">${cardsHtml}</div>
   `;
@@ -11544,18 +11578,17 @@ function syncSubjectNotesStageInPlace(subName) {
   const cardsHost = document.getElementById("subjectNotesCardsHost");
   if (!cardsHost) return false;
 
-  const { tel, tagChipsHtml, topicChipsHtml, cardsHtml } = compileSubjectNotesViewData(subName);
+  const { tel, tagChipsHtml, topicChipsHtml, hasSubFilters, cardsHtml } = compileSubjectNotesViewData(subName);
   const heroSub = document.getElementById("subjectNotesHeroSub");
+  const subfiltersEl = document.getElementById("subjectNotesSubfilters");
   const tagEl = document.getElementById("subjectNotesTagChips");
   const topicEl = document.getElementById("subjectNotesTopicChips");
   const clearBtn = document.getElementById("btnSubNotesSearchClear");
 
-  if (heroSub) heroSub.innerText = `${tel.totalCount} Total • ${tel.ruleCount} Rules • ${tel.qNoteCount} Q-Tricks`;
+  if (heroSub) heroSub.innerText = `${tel.totalCount} ${tel.totalCount === 1 ? "Note" : "Notes"} · ${tel.ruleCount} Rules · ${tel.qNoteCount} Q-Linked`;
   if (tagEl) tagEl.innerHTML = tagChipsHtml;
-  if (topicEl) {
-    topicEl.innerHTML = topicChipsHtml;
-    topicEl.style.display = topicChipsHtml ? "flex" : "none";
-  }
+  if (topicEl) topicEl.innerHTML = topicChipsHtml;
+  if (subfiltersEl) subfiltersEl.classList.toggle("is-empty", !hasSubFilters);
   if (clearBtn) clearBtn.style.display = activeNotesSearchQuery ? "inline-flex" : "none";
   cardsHost.innerHTML = cardsHtml;
 
@@ -11567,6 +11600,7 @@ function syncSubjectNotesStageInPlace(subName) {
 
   return true;
 }
+
 
 window.setSubjectNotesTagFilter = function(tagKey) {
   activeNotesTagFilter = tagKey || "all";
@@ -11664,11 +11698,18 @@ window.setMyNotesModalSubject = function(subKey) {
   if (myNotesModalSubjectFilter !== next) {
     myNotesModalSubjectFilter = next;
     myNotesModalTopicFilter = "all";
+    myNotesModalTagFilter = "all";
   }
-  renderMyNotesWorkspace();
+  renderMyNotesWorkspace(true);
   const listEl = document.getElementById("notesWsListScroll");
   if (listEl) listEl.scrollTop = 0;
+  document.querySelector("#notesWsMobSubRow .notes-sub-tab.active")?.scrollIntoView({
+    behavior: "smooth",
+    inline: "center",
+    block: "nearest"
+  });
 };
+
 
 window.setMyNotesModalTopic = function(topicKey) {
   myNotesModalTopicFilter = topicKey || "all";
@@ -11807,37 +11848,44 @@ function renderMyNotesWorkspace(preserveSearchFocus = false) {
     ` : ""}
   `;
 
-  // 5. Mobile Horizontal Subject Chips
+    // 5. Mobile Horizontal Underline Subject Tabs (Level 1 Navigation)
   const mobSubChipsHtml = [
-    `<button type="button" class="yt-chip ${myNotesModalSubjectFilter === "all" ? "active" : ""}" onclick="setMyNotesModalSubject('all')">All (${allRecords.length})</button>`,
+    `<button type="button" class="notes-sub-tab ${myNotesModalSubjectFilter === "all" ? "active" : ""}" onclick="setMyNotesModalSubject('all')"><span>All</span><span class="notes-tab-count">${allRecords.length}</span></button>`,
     pinnedTotal > 0
-      ? `<button type="button" class="yt-chip ${myNotesModalSubjectFilter === "__pinned__" ? "active" : ""}" onclick="setMyNotesModalSubject('__pinned__')">${getPinnedRedSvg(10, 1.3)}<span>Pinned (${pinnedTotal})</span></button>`
+      ? `<button type="button" class="notes-sub-tab ${myNotesModalSubjectFilter === "__pinned__" ? "active" : ""}" onclick="setMyNotesModalSubject('__pinned__')">${getPinnedRedSvg(10, 1.3)}<span>Pinned</span><span class="notes-tab-count">${pinnedTotal}</span></button>`
       : "",
     ...subjectList.map(([subName, cnt]) => {
       const isAct = myNotesModalSubjectFilter.toLowerCase() === subName.toLowerCase();
-      return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setMyNotesModalSubject(decodeURIComponent('${encodeURIComponent(subName)}'))">${escapeHtmlText(subName)} (${cnt})</button>`;
+      return `<button type="button" class="notes-sub-tab ${isAct ? "active" : ""}" onclick="setMyNotesModalSubject(decodeURIComponent('${encodeURIComponent(subName)}'))"><span>${escapeHtmlText(subName)}</span><span class="notes-tab-count">${cnt}</span></button>`;
     })
   ].filter(Boolean).join("");
 
-  // 6. Tag Chips (with live scoped counts)
-  const tagChipsHtml = [
-    `<button type="button" class="yt-chip ${myNotesModalTagFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTag('all')">All Types (${subjectScoped.length})</button>`,
-    ...NOTE_TAGS.map(t => {
-      const cnt = subjectScoped.filter(r => r.tag === t.key).length;
-      return `<button type="button" class="yt-chip ${myNotesModalTagFilter === t.key ? "active" : ""}" onclick="setMyNotesModalTag('${t.key}')">${t.icon}<span>${t.label}${cnt > 0 ? ` (${cnt})` : ""}</span></button>`;
-    })
-  ].join("");
+  // 6. Smart Tag Chips (Only render tags that have > 0 notes; auto-hide row if none tagged)
+  const activeTagCounts = NOTE_TAGS
+    .map(t => ({ ...t, cnt: subjectScoped.filter(r => r.tag === t.key).length }))
+    .filter(t => t.cnt > 0 || myNotesModalTagFilter === t.key);
 
-  // 7. Topic Chips (when a specific subject has > 1 topic)
+  const tagChipsHtml = activeTagCounts.length > 0
+    ? [
+        `<button type="button" class="notes-micro-chip ${myNotesModalTagFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTag('all')"><span>All Types</span><span class="micro-cnt">${subjectScoped.length}</span></button>`,
+        ...activeTagCounts.map(t =>
+          `<button type="button" class="notes-micro-chip ${myNotesModalTagFilter === t.key ? "active" : ""}" onclick="setMyNotesModalTag('${t.key}')">${t.icon}<span>${t.label}</span><span class="micro-cnt">${t.cnt}</span></button>`
+        )
+      ].join("")
+    : "";
+
+  // 7. Topic Chips (only when a specific subject has > 1 topic)
   const topicChipsHtml = (isSpecificSubject && topicList.length > 1)
     ? `<div class="notes-ws-chip-row notes-ws-topic-row">
-        <button type="button" class="yt-chip ${myNotesModalTopicFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTopic('all')">All Topics</button>
+        <button type="button" class="notes-micro-chip ${myNotesModalTopicFilter === "all" ? "active" : ""}" onclick="setMyNotesModalTopic('all')">All Topics</button>
         ${topicList.map(([tName, cnt]) => {
           const isAct = myNotesModalTopicFilter.toLowerCase() === tName.toLowerCase();
-          return `<button type="button" class="yt-chip ${isAct ? "active" : ""}" onclick="setMyNotesModalTopic(decodeURIComponent('${encodeURIComponent(tName)}'))">${escapeHtmlText(tName)} (${cnt})</button>`;
+          return `<button type="button" class="notes-micro-chip ${isAct ? "active" : ""}" onclick="setMyNotesModalTopic(decodeURIComponent('${encodeURIComponent(tName)}'))"><span>${escapeHtmlText(tName)}</span><span class="micro-cnt">${cnt}</span></button>`;
         }).join("")}
       </div>`
     : "";
+
+  const hasSubFilters = Boolean(tagChipsHtml || topicChipsHtml);
 
   // 8. Grouped Notes List HTML
   const groupMode = isSpecificSubject ? "topic" : "subject";
@@ -11848,10 +11896,10 @@ function renderMyNotesWorkspace(preserveSearchFocus = false) {
   const listHtml = filtered.length > 0
     ? buildGroupedNotesStreamHtml(filtered, groupMode)
     : `<div class="notes-ws-empty">
-        <div class="notes-ws-empty-icon">📝</div>
-        <div class="notes-ws-empty-title">${allRecords.length === 0 ? "Your Notebook is Empty" : "No Matching Notes"}</div>
-        <div class="notes-ws-empty-sub">${allRecords.length === 0 ? "Save grammar rules, formulas, or question shortcuts—they'll organize automatically by subject & topic." : "Try clearing a filter or searching with another keyword."}</div>
-        ${allRecords.length === 0 ? `<button type="button" class="btn-primary" style="margin-top:12px;" onclick="openNewNoteFromWorkspace()">+ Create First Note</button>` : ""}
+        <div class="notes-ws-empty-icon">${noteIconSvg}</div>
+        <div class="notes-ws-empty-title">${allRecords.length === 0 ? "Notebook Empty" : "No Matching Notes"}</div>
+        <div class="notes-ws-empty-sub">${allRecords.length === 0 ? "Save rules, formulas, or question shortcuts—they auto-file by subject and topic." : "Clear an active filter or try a different keyword."}</div>
+        ${allRecords.length === 0 ? `<button type="button" class="btn-notes-ws-new" style="margin-top:10px; height:34px; padding:0 14px;" onclick="openNewNoteFromWorkspace()">+ Create First Note</button>` : ""}
       </div>`;
 
   // In-place fast update when typing in search or clicking filters (zero flicker, preserves focus)
@@ -11868,6 +11916,10 @@ function renderMyNotesWorkspace(preserveSearchFocus = false) {
     if (tagRow) tagRow.innerHTML = tagChipsHtml;
     const topicHost = document.getElementById("notesWsTopicHost");
     if (topicHost) topicHost.innerHTML = topicChipsHtml;
+    const subfiltersEl = document.getElementById("notesWsSubfilters");
+    if (subfiltersEl) subfiltersEl.classList.toggle("is-empty", !hasSubFilters);
+    const dockEl = document.getElementById("notesWsFiltersDock");
+    if (dockEl) dockEl.classList.toggle("is-subfilters-empty", !hasSubFilters);
     const listScroll = document.getElementById("notesWsListScroll");
     if (listScroll) listScroll.innerHTML = listHtml;
     return;
@@ -11889,10 +11941,12 @@ function renderMyNotesWorkspace(preserveSearchFocus = false) {
           </div>
         </div>
 
-        <div class="notes-ws-filters-dock">
-          <div class="notes-ws-chip-row hide-on-desktop" id="notesWsMobSubRow">${mobSubChipsHtml}</div>
-          <div class="notes-ws-chip-row" id="notesWsTagRow">${tagChipsHtml}</div>
-          <div id="notesWsTopicHost">${topicChipsHtml}</div>
+        <div class="notes-ws-filters-dock ${!hasSubFilters ? "is-subfilters-empty" : ""}" id="notesWsFiltersDock">
+          <div class="notes-ws-sub-tabs hide-on-desktop" id="notesWsMobSubRow">${mobSubChipsHtml}</div>
+          <div class="notes-ws-subfilters ${!hasSubFilters ? "is-empty" : ""}" id="notesWsSubfilters">
+            <div class="notes-ws-chip-row" id="notesWsTagRow">${tagChipsHtml}</div>
+            <div id="notesWsTopicHost">${topicChipsHtml}</div>
+          </div>
         </div>
 
         <div class="notes-ws-list-scroll" id="notesWsListScroll">${listHtml}</div>
@@ -11900,6 +11954,7 @@ function renderMyNotesWorkspace(preserveSearchFocus = false) {
     </div>
   `;
 }
+
 
 
 window.togglePinNoteById = async function(encodedId) {
