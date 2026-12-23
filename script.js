@@ -258,6 +258,7 @@ let ytStageFilter = "all";
 let ytStageSort = "default";
 let ytStageSearchQuery = "";
 let isYtStageSearchOpen = false;
+let isTodayCompletedCollapsed = appStorage.get("today_completed_collapsed") === "true";
 let activeLibTopicKey = null;
 let isMobileLibTopicOpen = false;
 let libStageFilter = "all";
@@ -481,33 +482,31 @@ function syncSetPinVisualInPlace(testId, isNowPinned) {
     }
   });
 
-  // 1. Reorder Dashboard Playlist Stage Grid in-place (if mounted)
+  // 1. Reorder Dashboard Playlist Stage Grid (+ Completed Today sub-grid) in-place
   const dashGrid = document.querySelector("#viewDashboard .yt-playlist-stage .yt-stage-grid");
   if (dashGrid) {
-    const dashCards = Array.from(dashGrid.children).filter(el => el.nodeType === 1 && el.hasAttribute("data-test-id"));
-    if (dashCards.length > 1) {
-      const plItems = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(activeDashboardPlaylistId));
-      const orderMap = new Map(plItems.map((it, idx) => [String(it.test_id), idx]));
+    const plItems = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(activeDashboardPlaylistId));
+    const orderMap = new Map(plItems.map((it, idx) => [String(it.test_id), idx]));
+    const reorderDashBucket = (bucketEl, insertBeforeEl) => {
+      if (!bucketEl) return;
+      const cards = Array.from(bucketEl.children).filter(el => el.nodeType === 1 && el.hasAttribute("data-test-id"));
+      if (cards.length <= 1) return;
       const baseSorted = ytStageSort === "default"
-        ? [...dashCards].sort((a, b) => (orderMap.get(a.getAttribute("data-test-id")) ?? 9999) - (orderMap.get(b.getAttribute("data-test-id")) ?? 9999))
-        : sortStageSetEntries(dashCards, ytStageSort, el => el.getAttribute("data-test-id"));
-      const activePlObj = userPlaylists.find(p => String(p.id) === String(activeDashboardPlaylistId));
-      const isTodayStage = activePlObj?.playlist_name === "Today";
-      const orderByPin = (arr) => [
-        ...arr.filter(el => isSetPinned(el.getAttribute("data-test-id"))),
-        ...arr.filter(el => !isSetPinned(el.getAttribute("data-test-id")))
+        ? [...cards].sort((a, b) => (orderMap.get(a.getAttribute("data-test-id")) ?? 9999) - (orderMap.get(b.getAttribute("data-test-id")) ?? 9999))
+        : sortStageSetEntries(cards, ytStageSort, el => el.getAttribute("data-test-id"));
+      const finalSorted = [
+        ...baseSorted.filter(el => isSetPinned(el.getAttribute("data-test-id"))),
+        ...baseSorted.filter(el => !isSetPinned(el.getAttribute("data-test-id")))
       ];
-      const finalSorted = isTodayStage
-        ? [
-            ...orderByPin(baseSorted.filter(el => !isSetAttemptedToday(el.getAttribute("data-test-id")))),
-            ...orderByPin(baseSorted.filter(el => isSetAttemptedToday(el.getAttribute("data-test-id"))))
-          ]
-        : orderByPin(baseSorted);
+      flipReorderElements(bucketEl, cards, finalSorted, insertBeforeEl);
+    };
 
-      const addBtn = dashGrid.querySelector(".btn-create-playlist-trigger") || null;
-      flipReorderElements(dashGrid, dashCards, finalSorted, addBtn);
-    }
+    const doneGroupEl = dashGrid.querySelector("#ytTodayDoneGroup");
+    const anchorEl = doneGroupEl || dashGrid.querySelector(".btn-create-playlist-trigger") || null;
+    reorderDashBucket(dashGrid, anchorEl);
+    reorderDashBucket(doneGroupEl?.querySelector(".yt-completed-grid"), null);
   }
+
 
   // 2. Reorder Library Topic Stage Grid in-place (if mounted)
   const libGrid = document.querySelector("#ytLibStage .yt-stage-grid");
@@ -4405,9 +4404,40 @@ async function renderHomePlaylists() {
         ${stageFilterBarHtml}
       `;
 
-      const setsHtml = filteredStageItems.length > 0
-        ? filteredStageItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, isToday)).join("")
-        : `<div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">${items.length > 0 ? "No sets match this filter." : `No sets in "${vis.label}" yet. Tap <strong>+</strong> to stage sets from Library.`}</div>`;
+      let setsHtml = "";
+      if (isToday && ytStageFilter === "all" && items.length > 0) {
+        const pendingItems = orderByPin(sortedStageBase.filter(i => !isSetAttemptedToday(i.test_id)));
+        const doneItems = orderByPin(sortedStageBase.filter(i => isSetAttemptedToday(i.test_id)));
+
+        const pendingHtml = pendingItems.length > 0
+          ? pendingItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, true)).join("")
+          : `<div class="yt-today-all-done-banner">🎉 All ${doneItems.length} ${doneItems.length === 1 ? "set" : "sets"} in Today's Payload completed!</div>`;
+
+        const doneSectionHtml = doneItems.length > 0 ? `
+          <div id="ytTodayDoneGroup" class="yt-completed-group ${isTodayCompletedCollapsed ? "is-collapsed" : ""}">
+            <button type="button" class="yt-completed-divider" onclick="toggleTodayCompletedGroup()" aria-expanded="${!isTodayCompletedCollapsed}">
+              <span class="yt-completed-divider-left">
+                <span class="yt-completed-check-dot">${checkIconSvg}</span>
+                <span class="yt-completed-divider-title">Completed Today</span>
+                <span class="yt-completed-divider-count" id="ytTodayDoneCount">${doneItems.length}</span>
+              </span>
+              <svg class="yt-completed-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="yt-completed-grid">
+              ${doneItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, true)).join("")}
+            </div>
+          </div>
+        ` : "";
+
+        setsHtml = `${pendingHtml}${doneSectionHtml}`;
+      } else {
+        const emptyFilteredText = (isToday && ytStageFilter === "pending")
+          ? "🎉 All sets in Today's Payload are completed!"
+          : "No sets match this filter.";
+        setsHtml = filteredStageItems.length > 0
+          ? filteredStageItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, isToday)).join("")
+          : `<div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">${items.length > 0 ? emptyFilteredText : `No sets in "${vis.label}" yet. Tap <strong>+</strong> to stage sets from Library.`}</div>`;
+      }
 
       stageHtml = `
         ${stageTopBarHtml}
@@ -4935,7 +4965,7 @@ const STAGE_SEARCH_CONFIG = {
     gridSelector: ".yt-playlist-stage .yt-stage-grid",
     cardSelector: ".swipe-item-wrapper",
     emptyId: "ytStageSearchEmpty",
-    getEmptyAnchor: (grid) => grid.querySelector(".btn-create-playlist-trigger") || null,
+    getEmptyAnchor: (grid) => grid.querySelector("#ytTodayDoneGroup") || grid.querySelector(".btn-create-playlist-trigger") || null,
     matchCard: (wrapper, q) => {
       const tid = wrapper.getAttribute("data-test-id");
       const cat = catalogMap.get(String(tid));
@@ -5016,6 +5046,23 @@ function filterStageSetsByScope(scope, rawQuery) {
     el.style.display = matched ? "" : "none";
     if (matched) visible++;
   });
+
+  if (scope === "dashboard") {
+    const doneGroup = grid.querySelector("#ytTodayDoneGroup");
+    if (doneGroup) {
+      const doneCards = Array.from(doneGroup.querySelectorAll(cfg.cardSelector));
+      const doneVisible = doneCards.filter(el => el.style.display !== "none").length;
+      const cntEl = doneGroup.querySelector("#ytTodayDoneCount");
+      if (cntEl) cntEl.innerText = String(q ? doneVisible : doneCards.length);
+      if (q) {
+        doneGroup.style.display = doneVisible > 0 ? "" : "none";
+        if (doneVisible > 0) doneGroup.classList.remove("is-collapsed");
+      } else {
+        doneGroup.style.display = "";
+        doneGroup.classList.toggle("is-collapsed", isTodayCompletedCollapsed);
+      }
+    }
+  }
 
   let emptyEl = document.getElementById(cfg.emptyId);
   if (q && visible === 0) {
@@ -5118,6 +5165,18 @@ window.setYtStageFilter = function(filterKey) {
   ytStageFilter = filterKey || "all";
   renderHomePlaylists();
 };
+
+window.toggleTodayCompletedGroup = function() {
+  isTodayCompletedCollapsed = !isTodayCompletedCollapsed;
+  appStorage.set("today_completed_collapsed", isTodayCompletedCollapsed ? "true" : "false");
+  const group = document.getElementById("ytTodayDoneGroup");
+  if (group) {
+    group.classList.toggle("is-collapsed", isTodayCompletedCollapsed);
+    const btn = group.querySelector(".yt-completed-divider");
+    if (btn) btn.setAttribute("aria-expanded", String(!isTodayCompletedCollapsed));
+  }
+};
+
 
 window.toggleYtStageSearch = (openState) => toggleStageSearchByScope("dashboard", openState);
 window.clearDeskYtStageSearch = () => clearDeskStageSearchByScope("dashboard");
@@ -5298,9 +5357,13 @@ function buildCatalogSetCardHtml(testId, options = {}) {
     ? `<span class="set-meta-pin-tag" title="Pinned to Top">${getPinnedRedSvg(11, 1.3)} Pinned</span>`
     : "";
   const doneToday = isTodayChecklist && isSetAttemptedToday(testId);
-  const statusTagHtml = doneToday
-    ? `<span class="set-done-today-tag">✓ DONE TODAY</span>`
-    : (isRollover ? `<span class="set-rollover-tag">⚠️ ROLLOVER</span>` : "");
+  const rolloverTagHtml = (!doneToday && isRollover) ? `<span class="set-rollover-tag">⚠️ ROLLOVER</span>` : "";
+  const thumbDoneBadge = doneToday
+    ? `<span class="yt-media-done-badge" title="Completed Today">${checkIconSvg}</span>`
+    : "";
+  const inlineDoneCheck = doneToday
+    ? `<span class="set-title-done-check" title="Completed Today">${checkIconSvg}</span>`
+    : "";
 
   let scoreLine = `<span style="color:var(--text-muted);"><span class="set-untested-dur">${meta.duration}m • </span>Untested</span>`;
   if (meta.isAtt && meta.attempts.length > 0) {
@@ -5329,15 +5392,16 @@ function buildCatalogSetCardHtml(testId, options = {}) {
     <div class="set-tile yt-stage-card ${doneToday ? "is-done-today" : ""}" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
       <div class="yt-media-thumb">
         ${thumbPinBadge}
+        ${thumbDoneBadge}
         <span class="yt-media-sub-code">${subCode}</span>
         <span class="yt-media-q-pill">${meta.qCount} Qs</span>
       </div>
       <div class="yt-stage-card-body">
         <div class="set-tile-header">
           <div class="set-tile-title-group">
-            ${statusTagHtml}
+            ${rolloverTagHtml}
             ${domainCrumbHtml}
-            <div class="set-tile-title">${meta.title}</div>
+            <div class="set-tile-title">${inlineDoneCheck}${meta.title}</div>
           </div>
 
           <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
@@ -5693,6 +5757,23 @@ function syncPlaylistTelemetryInPlace(pId, wasRemoved, testId = null) {
           }
           if (fill) fill.style.width = `${donePct}%`;
         }
+      }
+
+      const doneGroup = document.getElementById("ytTodayDoneGroup");
+      if (doneGroup) {
+        if (doneTodayCnt === 0) {
+          doneGroup.remove();
+        } else {
+          const cntEl = doneGroup.querySelector("#ytTodayDoneCount");
+          if (cntEl) cntEl.innerText = String(doneTodayCnt);
+        }
+      }
+      const stageGridEl = document.querySelector(".yt-playlist-stage .yt-stage-grid");
+      if (stageGridEl && ytStageFilter === "all" && pendingTodayCnt === 0 && doneTodayCnt > 0 && !stageGridEl.querySelector(".yt-today-all-done-banner")) {
+        const banner = document.createElement("div");
+        banner.className = "yt-today-all-done-banner";
+        banner.innerText = `🎉 All ${doneTodayCnt} ${doneTodayCnt === 1 ? "set" : "sets"} in Today's Payload completed!`;
+        stageGridEl.insertBefore(banner, doneGroup || stageGridEl.firstChild);
       }
     }
 

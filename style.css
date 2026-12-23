@@ -720,11 +720,33 @@ body.dark-theme .theme-mistake-briefing #briefingStatusBadge { background: rgba(
 .set-tile-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; gap: 8px; min-width: 0; }
 .set-tile-title-group { display: flex; flex-direction: column; align-items: flex-start; flex: 1; min-width: 0; }
 .set-rollover-tag { display: inline-flex; align-items: center; gap: 4px; background: var(--danger-bg-subtle); color: var(--danger-dark); border: 1px solid var(--danger-border); padding: 2.5px 7px; border-radius: 4px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; margin-bottom: 6px; width: fit-content; white-space: nowrap; }
-.set-done-today-tag { display: inline-flex; align-items: center; gap: 4px; background: var(--success-bg-subtle); color: var(--success-dark); border: 1px solid var(--success-border); padding: 2px 7px; border-radius: 4px; font-family: var(--font-mono); font-size: 9px; font-weight: 800; letter-spacing: 0.35px; text-transform: uppercase; margin-bottom: 5px; width: fit-content; white-space: nowrap; }
-.set-tile.is-done-today { border-left-color: var(--success) !important; background: var(--bg-surface-elevated); opacity: 0.84; }
+/* Collapsible Completed Today Divider & Sub-Grid */
+.yt-completed-group { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; margin-top: 4px; width: 100%; }
+.yt-completed-divider { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 4px 2px; border: none; background: transparent; color: var(--text-muted); cursor: pointer; text-align: left; font-family: var(--font-family); user-select: none; -webkit-tap-highlight-color: transparent; }
+.yt-completed-divider::after { content: ""; flex: 1; height: 1px; background: var(--border-color); opacity: 0.65; order: 1; }
+.yt-completed-divider-left { display: inline-flex; align-items: center; gap: 7px; order: 0; flex-shrink: 0; }
+.yt-completed-check-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--success); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.yt-completed-check-dot svg { width: 9.5px; height: 9.5px; display: block; }
+.yt-completed-divider-title { font-family: var(--font-mono); font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.55px; color: var(--success-dark); }
+.yt-completed-divider-count { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 5px; background: var(--success-bg-subtle); border: 1px solid var(--success-border); color: var(--success-dark); }
+.yt-completed-chevron { color: var(--text-muted); order: 2; flex-shrink: 0; transition: transform 0.2s ease; }
+.yt-completed-group.is-collapsed .yt-completed-chevron { transform: rotate(-90deg); }
+.yt-completed-group.is-collapsed .yt-completed-grid { display: none; }
+.yt-completed-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; width: 100%; }
+@media (min-width: 769px) and (max-width: 1140px) { .yt-completed-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.yt-today-all-done-banner { grid-column: 1 / -1; text-align: center; padding: 11px 14px; border-radius: 9px; background: var(--success-bg-subtle); border: 1px solid var(--success-border); color: var(--success-dark); font-size: 12px; font-weight: 800; }
+
+/* Completed Today Card: Inline Check (Desktop) + Thumbnail Check & Bottom Strip (Mobile) */
+.set-title-done-check { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; background: var(--success); margin-right: 6px; vertical-align: -2.5px; flex-shrink: 0; }
+.set-title-done-check svg { width: 9px; height: 9px; display: block; }
+.yt-media-done-badge { position: absolute; top: 3px; right: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--success); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28); pointer-events: none; z-index: 2; }
+.yt-media-done-badge svg { width: 9.5px; height: 9.5px; display: block; }
+.set-tile.is-done-today { border-left-color: var(--success) !important; background: var(--bg-surface-elevated); opacity: 0.86; }
 .set-tile.is-done-today:hover { opacity: 1; border-color: var(--success-border) !important; border-left-color: var(--success) !important; }
 .set-tile.is-done-today .set-tile-title { color: var(--text-secondary); }
-.set-tile.is-done-today .yt-media-thumb { border-color: var(--success-border); }
+.set-tile.is-done-today .yt-media-thumb { border-color: var(--success-border); overflow: hidden; }
+.set-tile.is-done-today .yt-media-thumb::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--success); }
+.set-tile.is-done-today .yt-media-q-pill { bottom: 5px; }
 .yt-quiet-cta.is-done-cta { color: var(--success-dark); }
 .set-tile-title { font-size: 13px; font-weight: 700; color: inherit; line-height: 1.4; flex: 1; min-width: 0; word-break: break-word; }
 .btn-three-dots { background: transparent; border: none; color: var(--text-secondary); cursor: pointer; width: 28px; height: 28px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease; flex-shrink: 0; }
@@ -2114,7 +2136,8 @@ body.dark-theme .btn-note-pin-toggle.active { background: rgba(239, 68, 68, 0.18
   .btn-yt-circle-add, .btn-hero-pin-topic { width: 36px !important; height: 36px !important; }
   .yt-stage-filter-bar { padding-bottom: 10px !important; margin-bottom: 10px !important; flex-wrap: nowrap !important; }
   .yt-hero-dots-desk, .yt-filter-search-pill { display: none !important; }
-  .yt-playlist-stage .yt-stage-grid, .sets-card-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 9px !important; }
+  .yt-playlist-stage .yt-stage-grid, .sets-card-grid, .yt-completed-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 9px !important; }
+  .yt-stage-card .set-title-done-check { display: none !important; }
   .yt-stage-card { flex-direction: row !important; align-items: center !important; padding: 9px 10px !important; gap: 11px !important; }
   .yt-media-thumb { display: flex !important; flex-direction: column; align-items: center; justify-content: center; position: relative; width: 80px; height: 52px; border-radius: 8px; background: linear-gradient(135deg, var(--bg-surface-elevated), var(--bg-surface-hover)); border: 1px solid var(--border-color); flex-shrink: 0; }
   .yt-media-sub-code { font-family: var(--font-mono); font-size: 11px; font-weight: 800; color: var(--tcs-blue-accent); letter-spacing: 0.4px; }
