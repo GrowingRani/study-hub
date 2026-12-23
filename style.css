@@ -720,6 +720,12 @@ body.dark-theme .theme-mistake-briefing #briefingStatusBadge { background: rgba(
 .set-tile-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; gap: 8px; min-width: 0; }
 .set-tile-title-group { display: flex; flex-direction: column; align-items: flex-start; flex: 1; min-width: 0; }
 .set-rollover-tag { display: inline-flex; align-items: center; gap: 4px; background: var(--danger-bg-subtle); color: var(--danger-dark); border: 1px solid var(--danger-border); padding: 2.5px 7px; border-radius: 4px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; margin-bottom: 6px; width: fit-content; white-space: nowrap; }
+.set-done-today-tag { display: inline-flex; align-items: center; gap: 4px; background: var(--success-bg-subtle); color: var(--success-dark); border: 1px solid var(--success-border); padding: 2px 7px; border-radius: 4px; font-family: var(--font-mono); font-size: 9px; font-weight: 800; letter-spacing: 0.35px; text-transform: uppercase; margin-bottom: 5px; width: fit-content; white-space: nowrap; }
+.set-tile.is-done-today { border-left-color: var(--success) !important; background: var(--bg-surface-elevated); opacity: 0.84; }
+.set-tile.is-done-today:hover { opacity: 1; border-color: var(--success-border) !important; border-left-color: var(--success) !important; }
+.set-tile.is-done-today .set-tile-title { color: var(--text-secondary); }
+.set-tile.is-done-today .yt-media-thumb { border-color: var(--success-border); }
+.yt-quiet-cta.is-done-cta { color: var(--success-dark); }
 .set-tile-title { font-size: 13px; font-weight: 700; color: inherit; line-height: 1.4; flex: 1; min-width: 0; word-break: break-word; }
 .btn-three-dots { background: transparent; border: none; color: var(--text-secondary); cursor: pointer; width: 28px; height: 28px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease; flex-shrink: 0; }
 .btn-three-dots:hover { background: var(--bg-surface-elevated); color: var(--text-main); }
