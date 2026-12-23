@@ -253,6 +253,7 @@ let pendingPlaylistRender = false;
 let isAuthSessionInitializing = false;
 let activeDashboardPlaylistId = null;
 let isMobilePlaylistStageOpen = false;
+let animateNextMobileStageEntry = false;
 let ytPlaylistFilter = "all";
 let ytStageFilter = "all";
 let ytStageSort = "default";
@@ -261,6 +262,7 @@ let isYtStageSearchOpen = false;
 let isTodayCompletedCollapsed = appStorage.get("today_completed_collapsed") === "true";
 let activeLibTopicKey = null;
 let isMobileLibTopicOpen = false;
+let animateNextMobileLibEntry = false;
 let libStageFilter = "all";
 let libStageSort = "default";
 let libTopicSearchQuery = "";
@@ -803,10 +805,14 @@ function initPlaylistSwipeGestures() {
   document.addEventListener("touchstart", (e) => {
     const wrapper = e.target.closest(".swipe-item-wrapper");
     if (!wrapper) {
-      document.querySelectorAll(".swipe-item-wrapper .set-tile").forEach(t => {
-        if (t.style.transform && t.style.transform !== "translateX(0px)") {
+      document.querySelectorAll(".swipe-item-wrapper").forEach(w => {
+        const t = w.querySelector(".set-tile");
+        if (t && t.style.transform && t.style.transform !== "translateX(0px)") {
           t.style.transition = "transform 0.22s cubic-bezier(0.16, 1, 0.3, 1)";
           t.style.transform = "translateX(0px)";
+          setTimeout(() => w.classList.remove("is-swiping"), 230);
+        } else {
+          w.classList.remove("is-swiping");
         }
       });
       return;
@@ -855,6 +861,7 @@ function initPlaylistSwipeGestures() {
 
     if (diffX <= 0) {
       currentTranslateX = diffX;
+      activeWrapper.classList.toggle("is-swiping", diffX < -4);
       activeTile.style.transition = "none";
       activeTile.style.transform = `translateX(${currentTranslateX}px)`;
 
@@ -904,6 +911,11 @@ function initPlaylistSwipeGestures() {
       tile.style.transition = "transform 0.22s cubic-bezier(0.16, 1, 0.3, 1)";
       tile.style.transform = "translateX(0px)";
       if (backdrop) backdrop.classList.remove("is-active-threshold");
+      setTimeout(() => {
+        if (!tile.style.transform || tile.style.transform === "translateX(0px)") {
+          wrapper.classList.remove("is-swiping");
+        }
+      }, 230);
     }
   };
 
@@ -3444,6 +3456,62 @@ function renderRecentHistoryShelf() {
   `;
 }
 
+function renderHomeDeckSkeleton() {
+  const deckContainer = document.querySelector("#viewDashboard .mission-deck-container");
+  if (!deckContainer) return;
+
+  const railRows = Array.from({ length: 4 }, () => `
+    <div class="home-skel-folder">
+      <div class="home-skel-thumb skeleton-shimmer"></div>
+      <div class="matrix-skel-lines">
+        <div class="matrix-skel-bar w-65 skeleton-shimmer"></div>
+        <div class="matrix-skel-bar w-40 h-xs skeleton-shimmer"></div>
+      </div>
+    </div>
+  `).join("");
+
+  const stageCards = Array.from({ length: 6 }, () => `
+    <div class="home-skel-card">
+      <div class="matrix-skel-bar w-75 skeleton-shimmer"></div>
+      <div class="matrix-skel-bar w-45 h-xs skeleton-shimmer"></div>
+      <div class="matrix-skel-footer">
+        <div class="matrix-skel-bar w-40 h-xs skeleton-shimmer"></div>
+        <div class="matrix-skel-bar w-25 h-xs skeleton-shimmer"></div>
+      </div>
+    </div>
+  `).join("");
+
+  deckContainer.innerHTML = `
+    <aside class="yt-playlists-rail">
+      <div class="matrix-compile-banner" style="flex-shrink:0;">
+        <div class="matrix-mini-orb">
+          <div class="quantum-ring ring-1"></div>
+          <div class="quantum-ring ring-2"></div>
+          <div class="quantum-core"></div>
+        </div>
+        <div class="matrix-compile-copy">
+          <div class="matrix-compile-title">SYNCING EXECUTION DECK</div>
+          <div class="matrix-compile-sub">Loading playlists & daily payload...</div>
+        </div>
+        <div class="matrix-compile-track"><div class="loader-progress-shimmer"></div></div>
+      </div>
+      <div class="yt-folder-list">${railRows}</div>
+    </aside>
+    <section class="yt-playlist-stage">
+      <div class="home-skel-hero">
+        <div class="home-skel-artwork skeleton-shimmer"></div>
+        <div class="matrix-skel-lines">
+          <div class="matrix-skel-bar w-25 h-xs skeleton-shimmer"></div>
+          <div class="matrix-skel-bar w-45 skeleton-shimmer"></div>
+          <div class="matrix-skel-bar w-40 h-xs skeleton-shimmer"></div>
+        </div>
+      </div>
+      <div class="yt-stage-grid sets-card-grid">${stageCards}</div>
+    </section>
+  `;
+}
+
+
 async function mountDashboard(isInitialLoad = false) {
   const cName = document.getElementById("dashCandidateName"); 
   if (cName) cName.innerText = currentCandidate?.full_name || "Candidate";
@@ -3476,6 +3544,7 @@ async function mountDashboard(isInitialLoad = false) {
     userStarredQuestions = appStorage.getJSON("cache_starred_questions_" + roll, userStarredQuestions);
     userStarredQuestionIdSet = new Set((userStarredQuestions || []).map(s => String(s.question_id)));
     hydrateLocalNotesFromCache(roll);
+    userAttemptHistory = appStorage.getJSON("cache_attempt_history_" + roll, userAttemptHistory);
     catalogData = appStorage.getJSON("cache_catalog_data", catalogData);
     rebuildDataIndexes();
   }
@@ -3560,16 +3629,22 @@ async function mountDashboard(isInitialLoad = false) {
       cMeter.innerHTML = getMilestoneTelemetryHtml(cachedCount, dailyPerf?.total_correct || 0, isSun, dailyPerf?.is_century_hit, sunPoolTotalInit);
     }
 
-  // 🚀 स्ट्रीक बैज को 0ms पर सही संख्या के साथ पेंट करें
+  // 🚀 स्ट्रीक बैज व Milestone Collapse स्टेट को 0ms पर पेंट करें
   updateHeaderBadges();
+  const isCollapsedSaved = appStorage.get("milestone_collapsed") === "true";
+  document.getElementById("dailyMilestoneCard")?.classList.toggle("milestone-collapsed", isCollapsedSaved);
   
   // स्क्रीन तुरंत बिना किसी लोडर के दिखेगी
   renderViewDOM('viewDashboard');
+
   renderPinnedSubtopicsShelf();
   renderRecentHistoryShelf();
   if (catalogData.length > 0 && userPlaylists.length > 0) {
     renderHomePlaylists();
+  } else {
+    renderHomeDeckSkeleton();
   }
+
 
   if (!history.state || history.state.page !== 'dashboard') {
     history.pushState({ page: 'dashboard', view: 'viewDashboard' }, '', '#viewDashboard');
@@ -3592,12 +3667,6 @@ async function mountDashboard(isInitialLoad = false) {
   fetchStudentAnalytics(true);
   start5PMEngine();
 
-  // 🚀 Restore Milestone Collapse State on Mount
-  const isCollapsedSaved = appStorage.get("milestone_collapsed") === "true";
-  const card = document.getElementById("dailyMilestoneCard");
-  if (card && isCollapsedSaved) {
-    card.classList.add("milestone-collapsed");
-  }
 }
 
 // 🚀 SINGLE-FLIGHT ATTEMPT HISTORY SYNC (ELIMINATES 3x DUPLICATE NETWORK CALLS)
@@ -3619,6 +3688,7 @@ async function syncAttemptHistory(forceRefresh = false) {
       if (!error && Array.isArray(hist)) {
         userAttemptHistory = hist;
         _lastAttemptFetchTime = Date.now();
+        appStorage.setJSON("cache_attempt_history_" + roll, userAttemptHistory);
         rebuildDataIndexes();
       }
       return userAttemptHistory;
@@ -4123,6 +4193,98 @@ function getPlaylistVisualTheme(pName) {
   return { theme: "theme-custom", heroClass: "", category: "curated", icon: "📁", label: pName, tag: "CUSTOM COLLECTION", artBg: "linear-gradient(135deg, #4c1d95, #7c3aed)" };
 }
 
+function orderStageItems(items, isToday, filterKey, sortKey) {
+  const filtered = (items || []).filter(i => {
+    if (filterKey === "all") return true;
+    if (isToday) {
+      return filterKey === "done_today" ? isSetAttemptedToday(i.test_id) : !isSetAttemptedToday(i.test_id);
+    }
+    return getSetScoreMeta(i.test_id).status === filterKey;
+  });
+  const sorted = sortStageSetEntries(filtered, sortKey, i => i.test_id);
+  const byPin = (arr) => [
+    ...arr.filter(i => isSetPinned(i.test_id)),
+    ...arr.filter(i => !isSetPinned(i.test_id))
+  ];
+  return isToday
+    ? [
+        ...byPin(sorted.filter(i => !isSetAttemptedToday(i.test_id))),
+        ...byPin(sorted.filter(i => isSetAttemptedToday(i.test_id)))
+      ]
+    : byPin(sorted);
+}
+
+function buildDashboardStageGridHtml(activePl) {
+  if (!activePl) return "";
+  const vis = getPlaylistVisualTheme(activePl.playlist_name);
+  const isToday = vis.category === "execution";
+  const isStaging = vis.category === "staging";
+  const items = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(activePl.id));
+  const ordered = orderStageItems(items, isToday, ytStageFilter, ytStageSort);
+
+  let setsHtml = "";
+  if (isToday && ytStageFilter === "all" && items.length > 0) {
+    const pendingItems = ordered.filter(i => !isSetAttemptedToday(i.test_id));
+    const doneItems = ordered.filter(i => isSetAttemptedToday(i.test_id));
+
+    const pendingHtml = pendingItems.length > 0
+      ? pendingItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, true)).join("")
+      : `<div class="yt-today-all-done-banner">🎉 All ${doneItems.length} ${doneItems.length === 1 ? "set" : "sets"} in Today's Payload completed!</div>`;
+
+    const doneSectionHtml = doneItems.length > 0 ? `
+      <div id="ytTodayDoneGroup" class="yt-completed-group ${isTodayCompletedCollapsed ? "is-collapsed" : ""}">
+        <button type="button" class="yt-completed-divider" onclick="toggleTodayCompletedGroup()" aria-expanded="${!isTodayCompletedCollapsed}">
+          <span class="yt-completed-divider-left">
+            <span class="yt-completed-check-dot">${checkIconSvg}</span>
+            <span class="yt-completed-divider-title">Completed Today</span>
+            <span class="yt-completed-divider-count" id="ytTodayDoneCount">${doneItems.length}</span>
+          </span>
+          <svg class="yt-completed-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        </button>
+        <div class="yt-completed-grid">
+          ${doneItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, true)).join("")}
+        </div>
+      </div>
+    ` : "";
+
+    setsHtml = `${pendingHtml}${doneSectionHtml}`;
+  } else {
+    const emptyText = (isToday && ytStageFilter === "pending")
+      ? "🎉 All sets in Today's Payload are completed!"
+      : "No sets match this filter.";
+    setsHtml = ordered.length > 0
+      ? ordered.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, isToday)).join("")
+      : `<div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">${items.length > 0 ? emptyText : `No sets in "${vis.label}" yet. Tap <strong>+</strong> to stage sets from Library.`}</div>`;
+  }
+
+  return `${setsHtml}${getPlaylistAddBtnHtml(activePl.id, activePl.playlist_name)}`;
+}
+
+function syncStageFilterControlsUI(stageEl, filterKey, sortKey) {
+  if (!stageEl) return;
+  stageEl.querySelectorAll(".yt-stage-filter-chips .yt-chip[data-filter]").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-filter") === filterKey);
+  });
+  const sortBtn = stageEl.querySelector(".btn-yt-sort-pill");
+  if (sortBtn) {
+    sortBtn.classList.toggle("has-active-sort", sortKey !== "default");
+    const labelSpan = sortBtn.querySelector("span");
+    if (labelSpan) labelSpan.innerText = getSortPillLabel(sortKey);
+  }
+}
+
+function updateDashboardStageInPlace() {
+  const stageEl = document.querySelector("#viewDashboard .yt-playlist-stage");
+  const gridEl = stageEl?.querySelector(".yt-stage-grid");
+  const activePl = userPlaylists.find(p => String(p.id) === String(activeDashboardPlaylistId));
+  if (!stageEl || !gridEl || !activePl) return false;
+
+  syncStageFilterControlsUI(stageEl, ytStageFilter, ytStageSort);
+  gridEl.innerHTML = buildDashboardStageGridHtml(activePl);
+  if (ytStageSearchQuery) filterYtStageSets(ytStageSearchQuery);
+  return true;
+}
+
 async function renderHomePlaylists() {
   if (isRenderingPlaylists) {
     pendingPlaylistRender = true;
@@ -4133,6 +4295,7 @@ async function renderHomePlaylists() {
   try {
     const deckContainer = document.querySelector("#viewDashboard .mission-deck-container");
     if (!deckContainer) return;
+    if (!deckContainer.children.length) renderHomeDeckSkeleton();
 
     // 🚀 1. COMPILE PINNED BOOSTER STRIP HTML (ABOVE TODAY'S GRID)
     const isSun = isSunday();
@@ -4300,26 +4463,6 @@ async function renderHomePlaylists() {
         }
       });
 
-      const matchesStageFilter = (i) => {
-        if (ytStageFilter === "all") return true;
-        if (isToday) {
-          return ytStageFilter === "done_today" ? isSetAttemptedToday(i.test_id) : !isSetAttemptedToday(i.test_id);
-        }
-        return getSetScoreMeta(i.test_id).status === ytStageFilter;
-      };
-
-      const sortedStageBase = sortStageSetEntries(items.filter(matchesStageFilter), ytStageSort, i => i.test_id);
-      const orderByPin = (arr) => [
-        ...arr.filter(i => isSetPinned(i.test_id)),
-        ...arr.filter(i => !isSetPinned(i.test_id))
-      ];
-      const filteredStageItems = isToday
-        ? [
-            ...orderByPin(sortedStageBase.filter(i => !isSetAttemptedToday(i.test_id))),
-            ...orderByPin(sortedStageBase.filter(i => isSetAttemptedToday(i.test_id)))
-          ]
-        : orderByPin(sortedStageBase);
-
       const pNameEsc = activePl.playlist_name.replace(/'/g, "\\'");
       const searchSvg = getSearchIconSvg(17);
       const stageTopBarHtml = buildStageTopBarHtml({
@@ -4404,53 +4547,19 @@ async function renderHomePlaylists() {
         ${stageFilterBarHtml}
       `;
 
-      let setsHtml = "";
-      if (isToday && ytStageFilter === "all" && items.length > 0) {
-        const pendingItems = orderByPin(sortedStageBase.filter(i => !isSetAttemptedToday(i.test_id)));
-        const doneItems = orderByPin(sortedStageBase.filter(i => isSetAttemptedToday(i.test_id)));
-
-        const pendingHtml = pendingItems.length > 0
-          ? pendingItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, true)).join("")
-          : `<div class="yt-today-all-done-banner">🎉 All ${doneItems.length} ${doneItems.length === 1 ? "set" : "sets"} in Today's Payload completed!</div>`;
-
-        const doneSectionHtml = doneItems.length > 0 ? `
-          <div id="ytTodayDoneGroup" class="yt-completed-group ${isTodayCompletedCollapsed ? "is-collapsed" : ""}">
-            <button type="button" class="yt-completed-divider" onclick="toggleTodayCompletedGroup()" aria-expanded="${!isTodayCompletedCollapsed}">
-              <span class="yt-completed-divider-left">
-                <span class="yt-completed-check-dot">${checkIconSvg}</span>
-                <span class="yt-completed-divider-title">Completed Today</span>
-                <span class="yt-completed-divider-count" id="ytTodayDoneCount">${doneItems.length}</span>
-              </span>
-              <svg class="yt-completed-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
-            </button>
-            <div class="yt-completed-grid">
-              ${doneItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, true)).join("")}
-            </div>
-          </div>
-        ` : "";
-
-        setsHtml = `${pendingHtml}${doneSectionHtml}`;
-      } else {
-        const emptyFilteredText = (isToday && ytStageFilter === "pending")
-          ? "🎉 All sets in Today's Payload are completed!"
-          : "No sets match this filter.";
-        setsHtml = filteredStageItems.length > 0
-          ? filteredStageItems.map(i => renderStageSetCardHtml(i, activePl.playlist_name, isStaging, isToday)).join("")
-          : `<div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">${items.length > 0 ? emptyFilteredText : `No sets in "${vis.label}" yet. Tap <strong>+</strong> to stage sets from Library.`}</div>`;
-      }
-
       stageHtml = `
         ${stageTopBarHtml}
         ${stageHeaderHtml}
         ${isToday ? boosterStripHtml : (activePl.playlist_name === "Starred Sets" ? crossStarredStripHtml : "")}
         <div class="yt-stage-grid sets-card-grid">
-          ${setsHtml}
-          ${getPlaylistAddBtnHtml(activePl.id, activePl.playlist_name)}
+          ${buildDashboardStageGridHtml(activePl)}
         </div>
       `;
     }
 
     const isMobileStageNow = isMobilePlaylistStageOpen && window.innerWidth <= 768;
+    const shouldSlideInStage = isMobileStageNow && animateNextMobileStageEntry;
+    animateNextMobileStageEntry = false;
     deckContainer.classList.toggle("mobile-stage-open", isMobileStageNow);
     document.body.classList.toggle("mobile-playlist-active", isMobileStageNow);
     deckContainer.innerHTML = `
@@ -4466,7 +4575,7 @@ async function renderHomePlaylists() {
         </div>
         <div class="yt-folder-list">${folderRowsHtml}</div>
       </aside>
-      <section class="yt-playlist-stage" data-playlist-name="${activePl ? activePl.playlist_name.replace(/"/g, "&quot;") : "Playlist"}">
+      <section class="yt-playlist-stage ${shouldSlideInStage ? "stage-slide-in" : ""}" data-playlist-name="${activePl ? activePl.playlist_name.replace(/"/g, "&quot;") : "Playlist"}">
         ${stageHtml}
       </section>
     `;
@@ -4862,10 +4971,16 @@ function sortStageSetEntries(entries, sortKey, getTestIdFn) {
   if (!sortKey || sortKey === "default") return list;
 
   const numCmp = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" });
+  const metaMap = new Map();
+  list.forEach(item => {
+    const id = getTestIdFn(item);
+    const key = String(id);
+    if (!metaMap.has(key)) metaMap.set(key, getSetScoreMeta(id));
+  });
 
   return list.sort((itemA, itemB) => {
-    const mA = getSetScoreMeta(getTestIdFn(itemA));
-    const mB = getSetScoreMeta(getTestIdFn(itemB));
+    const mA = metaMap.get(String(getTestIdFn(itemA)));
+    const mB = metaMap.get(String(getTestIdFn(itemB)));
 
     if (sortKey === "weakest") {
       if (mA.isAtt !== mB.isAtt) return mA.isAtt ? -1 : 1;
@@ -4944,12 +5059,13 @@ window.applyStageSortOption = function(sortKey) {
   closeStageSortSheet();
   if (activeSortSheetScope === "library") {
     libStageSort = sortKey || "default";
-    renderTopicSets();
+    if (!updateLibStageInPlace()) renderTopicSets();
   } else {
     ytStageSort = sortKey || "default";
-    renderHomePlaylists();
+    if (!updateDashboardStageInPlace()) renderHomePlaylists();
   }
 };
+
 
 const STAGE_SEARCH_CONFIG = {
   dashboard: {
@@ -5130,16 +5246,17 @@ function buildStageFilterBarHtml({
   const safeQuery = String(searchQuery || "");
   const statusChipsHtml = isTodayChecklist
     ? `
-        <button type="button" class="yt-chip ${filterKey === "all" ? "active" : ""}" onclick="${filterFnName}('all')">All (${counts.all})</button>
-        <button type="button" class="yt-chip ${filterKey === "pending" ? "active" : ""}" onclick="${filterFnName}('pending')">Pending (${counts.pending})</button>
-        <button type="button" class="yt-chip ${filterKey === "done_today" ? "active" : ""}" onclick="${filterFnName}('done_today')">Done Today (${counts.doneToday})</button>
+        <button type="button" class="yt-chip ${filterKey === "all" ? "active" : ""}" data-filter="all" onclick="${filterFnName}('all')">All (${counts.all})</button>
+        <button type="button" class="yt-chip ${filterKey === "pending" ? "active" : ""}" data-filter="pending" onclick="${filterFnName}('pending')">Pending (${counts.pending})</button>
+        <button type="button" class="yt-chip ${filterKey === "done_today" ? "active" : ""}" data-filter="done_today" onclick="${filterFnName}('done_today')">Done Today (${counts.doneToday})</button>
       `
     : `
-        <button type="button" class="yt-chip ${filterKey === "all" ? "active" : ""}" onclick="${filterFnName}('all')">All (${counts.all})</button>
-        <button type="button" class="yt-chip ${filterKey === "unattempted" ? "active" : ""}" onclick="${filterFnName}('unattempted')">Unattempted (${counts.unattempted})</button>
-        <button type="button" class="yt-chip ${filterKey === "revise" ? "active" : ""}" onclick="${filterFnName}('revise')">Revise (${counts.revise})</button>
-        <button type="button" class="yt-chip ${filterKey === "mastered" ? "active" : ""}" onclick="${filterFnName}('mastered')">Mastered (${counts.mastered})</button>
+        <button type="button" class="yt-chip ${filterKey === "all" ? "active" : ""}" data-filter="all" onclick="${filterFnName}('all')">All (${counts.all})</button>
+        <button type="button" class="yt-chip ${filterKey === "unattempted" ? "active" : ""}" data-filter="unattempted" onclick="${filterFnName}('unattempted')">Unattempted (${counts.unattempted})</button>
+        <button type="button" class="yt-chip ${filterKey === "revise" ? "active" : ""}" data-filter="revise" onclick="${filterFnName}('revise')">Revise (${counts.revise})</button>
+        <button type="button" class="yt-chip ${filterKey === "mastered" ? "active" : ""}" data-filter="mastered" onclick="${filterFnName}('mastered')">Mastered (${counts.mastered})</button>
       `;
+
   return `
     <div class="yt-stage-filter-bar">
       <div class="yt-stage-filter-chips">
@@ -5162,9 +5279,12 @@ window.setYtPlaylistFilter = function(filterKey) {
 };
 
 window.setYtStageFilter = function(filterKey) {
-  ytStageFilter = filterKey || "all";
-  renderHomePlaylists();
+  const next = filterKey || "all";
+  if (ytStageFilter === next) return;
+  ytStageFilter = next;
+  if (!updateDashboardStageInPlace()) renderHomePlaylists();
 };
+
 
 window.toggleTodayCompletedGroup = function() {
   isTodayCompletedCollapsed = !isTodayCompletedCollapsed;
@@ -5206,8 +5326,10 @@ window.openMobilePlaylistStage = function(pId, pushHistory = true) {
   }
   activeDashboardPlaylistId = String(pId);
   isMobilePlaylistStageOpen = true;
+  animateNextMobileStageEntry = true;
   document.body.classList.add("mobile-playlist-active");
   renderHomePlaylists();
+
   const deck = document.querySelector("#viewDashboard .mission-deck-container");
   if (deck) deck.classList.add("mobile-stage-open");
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -5237,24 +5359,8 @@ window.startNextInPlaylist = function(pId) {
     return enableLibrarySelectionMode(pl.id, pl.playlist_name);
   }
   const isTodayPl = pl.playlist_name === "Today";
-  const filtered = items.filter(it => {
-    if (ytStageFilter === "all") return true;
-    if (isTodayPl) {
-      return ytStageFilter === "done_today" ? isSetAttemptedToday(it.test_id) : !isSetAttemptedToday(it.test_id);
-    }
-    return getSetScoreMeta(it.test_id).status === ytStageFilter;
-  });
-  const sortedPool = sortStageSetEntries(filtered.length ? filtered : items, ytStageSort, it => it.test_id);
-  const orderByPin = (arr) => [
-    ...arr.filter(it => isSetPinned(it.test_id)),
-    ...arr.filter(it => !isSetPinned(it.test_id))
-  ];
-  const pool = isTodayPl
-    ? [
-        ...orderByPin(sortedPool.filter(it => !isSetAttemptedToday(it.test_id))),
-        ...orderByPin(sortedPool.filter(it => isSetAttemptedToday(it.test_id)))
-      ]
-    : orderByPin(sortedPool);
+  const filteredPool = orderStageItems(items, isTodayPl, ytStageFilter, ytStageSort);
+  const pool = filteredPool.length ? filteredPool : orderStageItems(items, isTodayPl, "all", ytStageSort);
   const nextItem = isTodayPl
     ? (pool.find(it => !isSetAttemptedToday(it.test_id)) || pool[0])
     : (ytStageSort === "default" ? (pool.find(it => !getSetScoreMeta(it.test_id).isAtt) || pool[0]) : pool[0]);
@@ -5381,12 +5487,12 @@ function buildCatalogSetCardHtml(testId, options = {}) {
     ? `openThreeDotsMenu(event, ${testId}, '${playlistContext.id}', '${pNameSafe}')`
     : `openThreeDotsMenu(event, ${testId}, null, null)`;
 
-  const ctaLabel = doneToday
-    ? "Done ✓"
-    : (isTodayChecklist && meta.isAtt ? "Revise →" : (meta.isAtt ? "Retake →" : "Start →"));
+  const ctaLabel = (isTodayChecklist && (doneToday || meta.isAtt))
+    ? "Revise →"
+    : (meta.isAtt ? "Retake →" : "Start →");
   const footerRight = (playlistContext && isStagingQueue)
     ? `<button type="button" class="btn-move-today" onclick="moveSetToToday(event, '${playlistContext.id}', ${testId})">Move to Today ➔</button>`
-    : `<span class="yt-quiet-cta ${doneToday ? "is-done-cta" : ""}">${ctaLabel}</span>`;
+    : `<span class="yt-quiet-cta">${ctaLabel}</span>`;
 
   const cardHtml = `
     <div class="set-tile yt-stage-card ${doneToday ? "is-done-today" : ""}" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
@@ -5998,8 +6104,9 @@ async function fetchTestCatalog() {
   const hub = document.getElementById("subjectHubContainer"); 
   if (!hub) return;
 
+  const isLibVisible = document.getElementById("viewLibrary")?.style.display === "flex";
   if (catalogData.length > 0) {
-    renderSubjectHubGrid();
+    if (isLibVisible) renderSubjectHubGrid();
   } else {
     const isCompact = getSubjectHubViewMode() === "compact";
     hub.classList.toggle("is-compact-view", isCompact);
@@ -7094,6 +7201,7 @@ window.openMobileLibTopicStage = function(topicKey, pushHistory = true) {
   }
   activeLibTopicKey = topicKey;
   isMobileLibTopicOpen = true;
+  animateNextMobileLibEntry = true;
   document.body.classList.add("mobile-lib-topic-active");
   renderTopicSets();
   scrollLibraryViewportTop();
@@ -7115,10 +7223,69 @@ window.closeMobileLibTopicStage = function(fromPopState = false) {
   scrollLibraryViewportTop();
 };
 
+function buildLibTopicSetsGridHtml(topicName, topicSets) {
+  const safeName = topicName.replace(/'/g, "\\'");
+  const topicStarPool = !librarySelectionMode ? getStarredTelemetry(activeSubject, topicName).filteredStarred : [];
+  let topicStarCardHtml = "";
+  if (topicStarPool.length > 0) {
+    const CHUNK_SIZE = 25;
+    const tChunks = Math.max(1, Math.ceil(topicStarPool.length / CHUNK_SIZE));
+    for (let i = 0; i < tChunks; i++) {
+      const sliceQs = topicStarPool.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+      const qCnt = sliceQs.length;
+      const dur = Math.max(3, Math.ceil(qCnt * 0.6));
+      const cardTitle = tChunks > 1 ? `${topicName} Starred - Set ${i + 1}` : `${topicName} Starred Questions`;
+      topicStarCardHtml += `
+        <div class="set-tile starred-set-tile yt-stage-card" onclick="openMissionBriefingModal(-5, false, ${i}, '${safeName}')">
+          <div class="yt-media-thumb" style="border-color:var(--warning-border);">
+            <span class="yt-media-sub-code" style="color:var(--warning-dark);">STAR</span>
+            <span class="yt-media-q-pill">${qCnt} Qs</span>
+          </div>
+          <div class="yt-stage-card-body">
+            <div class="set-tile-header">
+              <div class="set-tile-title-group"><div class="set-tile-title">${cardTitle}</div></div>
+              <div class="set-status-badge status-progress">⭐ ${qCnt} Qs</div>
+            </div>
+            <div class="set-tile-meta"><span>${clockSvg} ${dur}m</span><span>${docSvg} ${qCnt} Qs</span></div>
+            <div class="yt-quiet-footer">
+              <div class="set-score-info" style="margin:0;"><span style="color:var(--warning-dark); font-weight:700;">⭐ Topic Bookmarks</span></div>
+              <span class="yt-quiet-cta" style="color:var(--warning-dark);">Drill →</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  const visibleSets = orderStageItems(topicSets, false, libStageFilter, libStageSort);
+  return (topicStarCardHtml || visibleSets.length > 0)
+    ? `${topicStarCardHtml}${visibleSets.map(s => renderLibrarySetRowHtml(s)).join("")}`
+    : `<div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">No sets match this filter.</div>`;
+}
+
+function updateLibStageInPlace() {
+  if (!activeSubject || !activeLibTopicKey || activeLibTopicKey.startsWith("__")) return false;
+  const stageEl = document.getElementById("ytLibStage");
+  const gridEl = stageEl?.querySelector(".yt-stage-grid");
+  if (!stageEl || !gridEl) return false;
+
+  const topicKey = `${activeSubject.trim().toLowerCase()}::${activeLibTopicKey.trim().toLowerCase()}`;
+  const sets = [...(catalogByTopicMap.get(topicKey) || [])]
+    .sort((a, b) => String(a.test_title || "").trim().localeCompare(String(b.test_title || "").trim(), undefined, { numeric: true, sensitivity: "base" }));
+
+  syncStageFilterControlsUI(stageEl, libStageFilter, libStageSort);
+  gridEl.innerHTML = buildLibTopicSetsGridHtml(activeLibTopicKey, sets);
+  if (libTopicSearchQuery) filterLibTopicStageSets(libTopicSearchQuery);
+  return true;
+}
+
 window.setLibStageFilter = function(filterKey) {
-  libStageFilter = filterKey || "all";
-  renderTopicSets();
+  const next = filterKey || "all";
+  if (libStageFilter === next) return;
+  libStageFilter = next;
+  if (!updateLibStageInPlace()) renderTopicSets();
 };
+
 
 window.toggleLibTopicSearch = (openState) => {
   toggleStageSearchByScope("library", openState);
@@ -7140,12 +7307,8 @@ window.startNextInLibTopic = function(topicKey) {
   const sets = [...(catalogByTopicMap.get(topicMapKey) || [])]
     .sort((a, b) => String(a.test_title || "").localeCompare(String(b.test_title || ""), undefined, { numeric: true, sensitivity: "base" }));
   if (!sets.length) return;
-  const filtered = sets.filter(s => libStageFilter === "all" || getSetScoreMeta(s.test_id).status === libStageFilter);
-  const sortedPool = sortStageSetEntries(filtered.length ? filtered : sets, libStageSort, s => s.test_id);
-  const pool = [
-    ...sortedPool.filter(s => isSetPinned(s.test_id)),
-    ...sortedPool.filter(s => !isSetPinned(s.test_id))
-  ];
+  const filteredPool = orderStageItems(sets, false, libStageFilter, libStageSort);
+  const pool = filteredPool.length ? filteredPool : orderStageItems(sets, false, "all", libStageSort);
   const nextSet = libStageSort === "default"
     ? (pool.find(s => !getSetScoreMeta(s.test_id).isAtt) || pool[0])
     : pool[0];
@@ -7575,51 +7738,8 @@ function renderTopicSets() {
     if (activeTopic) {
       const isDone = activeTopic.sets.length > 0 && activeTopic.pct >= 100;
       const safeName = activeTopic.topicName.replace(/'/g, "\\'");
-      const topicStarPool = !librarySelectionMode ? getStarredTelemetry(activeSubject, activeTopic.topicName).filteredStarred : [];
-      let topicStarCardHtml = "";
-      if (topicStarPool.length > 0) {
-        const CHUNK_SIZE = 25;
-        const tChunks = Math.max(1, Math.ceil(topicStarPool.length / CHUNK_SIZE));
-        for (let i = 0; i < tChunks; i++) {
-          const sliceQs = topicStarPool.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-          const qCnt = sliceQs.length;
-          const dur = Math.max(3, Math.ceil(qCnt * 0.6));
-          const cardTitle = tChunks > 1 ? `${activeTopic.topicName} Starred - Set ${i + 1}` : `${activeTopic.topicName} Starred Questions`;
-          topicStarCardHtml += `
-            <div class="set-tile starred-set-tile yt-stage-card" onclick="openMissionBriefingModal(-5, false, ${i}, '${safeName}')">
-              <div class="yt-media-thumb" style="border-color:var(--warning-border);">
-                <span class="yt-media-sub-code" style="color:var(--warning-dark);">STAR</span>
-                <span class="yt-media-q-pill">${qCnt} Qs</span>
-              </div>
-              <div class="yt-stage-card-body">
-                <div class="set-tile-header">
-                  <div class="set-tile-title-group"><div class="set-tile-title">${cardTitle}</div></div>
-                  <div class="set-status-badge status-progress">⭐ ${qCnt} Qs</div>
-                </div>
-                <div class="set-tile-meta"><span>${clockSvg} ${dur}m</span><span>${docSvg} ${qCnt} Qs</span></div>
-                <div class="yt-quiet-footer">
-                  <div class="set-score-info" style="margin:0;"><span style="color:var(--warning-dark); font-weight:700;">⭐ Topic Bookmarks</span></div>
-                  <span class="yt-quiet-cta" style="color:var(--warning-dark);">Drill →</span>
-                </div>
-              </div>
-            </div>
-          `;
-        }
-      }
-
-      const sortedTopicSets = sortStageSetEntries(
-        activeTopic.sets.filter(s => libStageFilter === "all" || getSetScoreMeta(s.test_id).status === libStageFilter),
-        libStageSort,
-        s => s.test_id
-      );
-      const visibleSets = [
-        ...sortedTopicSets.filter(s => isSetPinned(s.test_id)),
-        ...sortedTopicSets.filter(s => !isSetPinned(s.test_id))
-      ];
       const isTopicPinnedNow = isSubtopicPinned(activeSubject, activeTopic.topicName);
-      const setsHtml = (topicStarCardHtml || visibleSets.length > 0)
-        ? `${topicStarCardHtml}${visibleSets.map(s => renderLibrarySetRowHtml(s)).join("")}`
-        : `<div style="text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;">No sets match this filter.</div>`;
+      const setsHtml = buildLibTopicSetsGridHtml(activeTopic.topicName, activeTopic.sets);
 
       stageContentHtml = `
         ${stageTopBarHtml}
@@ -7659,6 +7779,8 @@ function renderTopicSets() {
   }
 
   const isMobileTopicNow = isMobileLibTopicOpen && window.innerWidth <= 768;
+  const shouldSlideInLib = isMobileTopicNow && animateNextMobileLibEntry;
+  animateNextMobileLibEntry = false;
   document.body.classList.toggle("mobile-lib-topic-active", isMobileTopicNow);
 
   container.innerHTML = `
@@ -7673,7 +7795,7 @@ function renderTopicSets() {
           ${topicRowsHtml}
         </div>
       </aside>
-      <section class="yt-playlist-stage" id="ytLibStage">
+      <section class="yt-playlist-stage ${shouldSlideInLib ? "stage-slide-in" : ""}" id="ytLibStage">
         ${stageContentHtml}
       </section>
     </div>
@@ -8324,6 +8446,9 @@ function renderScorecard() {
     attempt_date: nowIso
   };
   userAttemptHistory.unshift(localAttemptRecord);
+  if (currentCandidate?.roll_number) {
+    appStorage.setJSON("cache_attempt_history_" + currentCandidate.roll_number, userAttemptHistory);
+  }
   rebuildDataIndexes();
 
   const isSun = isSunday();
@@ -9668,6 +9793,10 @@ window.fetchStudentAnalytics = async function(isSilent = false) {
     };
 
     // 🎯 6. DISPATCH TO DEDICATED SUB-ENGINES
+    if (isSilent && document.getElementById("viewAnalytics")?.style.display !== "flex") {
+      updateHeaderBadges(streak, accVal);
+      return;
+    }
     renderAnalyticsTopStats({ accVal, nCorr, nIncorr, streak, avgSpd, accTrends, speedTrends, attMap });
     renderWeeklyConsistencyTrack(cachedWeeklyContext);
     renderDomainCompetencyMatrix({ subStats, attemptedTests, masteredTests });
@@ -11059,16 +11188,15 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     });
   }
 
-  // 📱 MOBILE DOUBLE-TAP TO STAR (Read Mode: Full Card | Quiz Mode: Full Card Once Revealed)
-  if ((isRead || isQuiz) && window.innerWidth <= 768) {
+  // 📱 MOBILE DOUBLE-TAP TO STAR (Read, Quiz & Exam Solutions)
+  if ((isRead || isQuiz || isReview) && window.innerWidth <= 768) {
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
 
     card.addEventListener("touchend", (e) => {
       if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
-      if (e.target.closest("button")) return;
-
+      if (e.target.closest("button, .sol-personal-note")) return;
       const isQuizUnanswered = isQuiz && stateObj.answers?.[idx] === undefined && !stateObj.isFinished;
       if (isQuizUnanswered && e.target.closest(`#${mode}Opts_${idx}`)) return;
 
