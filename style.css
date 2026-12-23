@@ -2144,7 +2144,8 @@ body.dark-theme .btn-note-pin-toggle.active { background: rgba(239, 68, 68, 0.18
   .btn-yt-circle-add, .btn-hero-pin-topic { width: 36px !important; height: 36px !important; }
   .yt-stage-filter-bar { padding-bottom: 10px !important; margin-bottom: 10px !important; flex-wrap: nowrap !important; }
   .yt-hero-dots-desk, .yt-filter-search-pill { display: none !important; }
-  .yt-playlist-stage .yt-stage-grid, .sets-card-grid, .yt-completed-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 9px !important; }
+  .yt-playlist-stage .yt-stage-grid, .sets-card-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 9px !important; }
+  .yt-completed-grid { grid-template-columns: 1fr; gap: 9px; }
   .yt-stage-card .set-title-done-check { display: none !important; }
   .yt-stage-card { flex-direction: row !important; align-items: center !important; padding: 9px 10px !important; gap: 11px !important; }
   .yt-media-thumb { display: flex !important; flex-direction: column; align-items: center; justify-content: center; position: relative; width: 80px; height: 52px; border-radius: 8px; background: linear-gradient(135deg, var(--bg-surface-elevated), var(--bg-surface-hover)); border: 1px solid var(--border-color); flex-shrink: 0; }
