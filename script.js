@@ -729,6 +729,7 @@ let localReadState = { filter: "all" };
 let practiceFullQuestions = [];
 let activePracticeSubset = null; // null | { filter: "starred" | "last_weak", label: string, totalCount: number }
 let practiceBaseMetaSub = "";
+let pendingSubsetExitMode = null;
 const lastAttemptWeakCache = new Map();
 let activeReadWeakSnapshot = null;
 
@@ -802,19 +803,20 @@ async function fetchLatestWeakSnapshot(testId) {
 let flashcardDeck = [];
 let flashcardOriginalCount = 0;
 let flashcardMasteredCount = 0;
+let flashcardMissedIdSet = new Set();
+let flashcardCleanMasteredIdSet = new Set();
 let isFlashcardFlipped = false;
 let isFlashcardListenerActive = false;
 
+
 window.toggleShuffleSetting = function(val) {
   isShuffleEnabled = !!val;
-  const drillShufBtn = document.getElementById("btnReadDrillShuffle");
-  if (drillShufBtn) {
-    drillShufBtn.classList.toggle("is-active", isShuffleEnabled);
-    drillShufBtn.setAttribute("aria-pressed", isShuffleEnabled ? "true" : "false");
-    drillShufBtn.title = isShuffleEnabled ? "Shuffle ON for drill (Tap to turn Off)" : "Shuffle OFF for drill (Tap to turn On)";
-  }
+  document.querySelectorAll(".btn-drill-shuffle").forEach(btn => {
+    btn.classList.toggle("is-active", isShuffleEnabled);
+    btn.setAttribute("aria-pressed", isShuffleEnabled ? "true" : "false");
+    btn.title = isShuffleEnabled ? "Shuffle ON for drill (Tap to turn Off)" : "Shuffle OFF for drill (Tap to turn On)";
+  });
 };
-
 
 if ("serviceWorker" in navigator) { 
   window.addEventListener("load", () => { 
@@ -1487,6 +1489,10 @@ window.switchView = function(viewId, pushHistory = true) {
   if (viewId !== 'viewPractice') {
     const readBar = document.getElementById("readFixedFilterBar");
     if (readBar) readBar.classList.remove("show-dock");
+    const readDrillDock = document.getElementById("readSubsetDrillDock");
+    if (readDrillDock) { readDrillDock.className = "subset-drill-dock"; readDrillDock.innerHTML = ""; }
+    activePracticeSubset = null;
+    pendingSubsetExitMode = null;
   }
 
   // 🎯 LIBRARY STAGING SELECTION TEARDOWN
@@ -1555,10 +1561,14 @@ window.addEventListener("popstate", function(e) {
   }
 
   if (closeAllOverlaysAndPopups()) {
-    history.pushState({ 
-      page: MAIN_TABS.includes(currentActiveView) ? (currentActiveView === 'viewDashboard' ? 'dashboard' : 'main-tab') : 'sub-view', 
-      view: currentActiveView 
-    }, '', '#' + currentActiveView);
+    if (currentActiveView === 'viewPractice' && activePracticeSubset) {
+      history.pushState({ page: 'practice-subset', view: 'viewPractice', filter: activePracticeSubset.filter }, '', '#practice_subset');
+    } else {
+      history.pushState({ 
+        page: MAIN_TABS.includes(currentActiveView) ? (currentActiveView === 'viewDashboard' ? 'dashboard' : 'main-tab') : 'sub-view', 
+        view: currentActiveView 
+      }, '', '#' + currentActiveView);
+    }
     return; 
   }
 
@@ -1581,6 +1591,12 @@ window.addEventListener("popstate", function(e) {
   }
 
   if (currentActiveView === 'viewPractice') {
+    if (activePracticeSubset) {
+      const targetMode = pendingSubsetExitMode || "read";
+      pendingSubsetExitMode = null;
+      exitPracticeSubsetDrill(targetMode, true);
+      return;
+    }
     isExamFinished = true;
     if (e.state && e.state.view) {
       renderViewDOM(e.state.view);
@@ -4752,8 +4768,9 @@ async function renderHomePlaylists() {
     const actualAttemptedCount = dailyPerf?.total_questions_attempted || 0;
     const todayAttempts = userAttemptHistory.filter(a => getAttemptLocalDate(a.attempt_date) === todayStr && (Number(a.test_id) > 0 || Number(a.test_id) === -6 || (Number(a.test_id) === -1 && isSun)));
 
-    // Unique test_id ke hisab se best mastered count calculate karein (No Double Counting)
+    // Unique test_id ke hisab se best mastered count calculate karein (Custom Mock -6 sum hoga)
     const uniqueMasteredSets = new Map();
+    let customMockMasteredToday = 0;
     todayAttempts.forEach(a => { 
       const tid = Number(a.test_id);
       let qc = 10;
@@ -4768,18 +4785,20 @@ async function renderHomePlaylists() {
       if (parseFloat(a.score) >= (qc * 2)) masteredThisRun = qc; 
       else if (a.total_correct) masteredThisRun = a.total_correct;
 
-      const prevMastered = uniqueMasteredSets.get(tid) || 0;
-      if (masteredThisRun > prevMastered) {
-        uniqueMasteredSets.set(tid, masteredThisRun);
+      if (tid === -6) {
+        customMockMasteredToday += masteredThisRun;
+      } else {
+        const prevMastered = uniqueMasteredSets.get(tid) || 0;
+        if (masteredThisRun > prevMastered) {
+          uniqueMasteredSets.set(tid, masteredThisRun);
+        }
       }
     });
 
-    const todayMasteredQ = Array.from(uniqueMasteredSets.values()).reduce((sum, q) => sum + q, 0);
-
+    const todayMasteredQ = Array.from(uniqueMasteredSets.values()).reduce((sum, q) => sum + q, 0) + customMockMasteredToday;
     const sundayCrucibleAtts = todayAttempts.filter(a => Number(a.test_id) === -1);
     const crucibleAttemptedQ = sundayCrucibleAtts.reduce((max, a) => Math.max(max, (a.total_correct || 0) + (a.total_incorrect || 0)), 0);
     const crucibleCorrectQ = sundayCrucibleAtts.reduce((max, a) => Math.max(max, (a.total_correct || 0)), 0);
-
     const isSunHit = isSun && (dailyPerf.is_century_hit || (sundayTargetQ > 0 && crucibleAttemptedQ >= sundayTargetQ));
     const isOverdrive = !isSun && actualAttemptedCount >= 100;
 
@@ -8959,8 +8978,115 @@ window.filterSolutionsView = function(filterType) {
   animateFilterCardsSlide(document.getElementById("solutionsContainer"), delta);
   centerFilterChipHorizontally(document.querySelector("#solutionsFixedFilterBar .sol-filter-btn.active"));
 };
+const DRILL_FILTER_SVGS = {
+  starred: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`,
+  target: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1" fill="currentColor"></circle></svg>`,
+  wrong: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`,
+  skipped: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>`,
+  marked: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`
+};
+
+function buildWeakBreakdownHtml(w = 0, s = 0, m = 0) {
+  const parts = [];
+  if (w) parts.push(`<span class="rd-w">${w}W</span>`);
+  if (s) parts.push(`<span class="rd-s">${s}S</span>`);
+  if (m) parts.push(`<span class="rd-m">${m}M</span>`);
+  return parts.join(`<span class="rd-dot">·</span>`);
+}
+
+const SOLUTIONS_FILTER_META = {
+  priority: { label: "Priority", icon: DRILL_FILTER_SVGS.target, tone: "is-weak" },
+  wrong: { label: "Mistakes", icon: DRILL_FILTER_SVGS.wrong, tone: "is-weak" },
+  skipped: { label: "Skipped", icon: DRILL_FILTER_SVGS.skipped, tone: "is-skipped" },
+  marked: { label: "Marked", icon: DRILL_FILTER_SVGS.marked, tone: "is-marked" }
+};
+
+
+function getSolutionsSubsetQuestions(filterType) {
+  const list = [];
+  (testQuestions || []).forEach((q, idx) => {
+    const resp = userResponses?.[idx];
+    const uAns = resp ? resp.selected : null;
+    const isMarked = Boolean(resp && (resp.status === 3 || resp.status === 4));
+    const isWrong = Boolean(uAns && !isOptionMatching(uAns, q.correctAnswer));
+    const isSkipped = Boolean(!uAns);
+
+    const match =
+      (filterType === "priority" && (isWrong || isSkipped || isMarked)) ||
+      (filterType === "wrong" && isWrong) ||
+      (filterType === "skipped" && isSkipped) ||
+      (filterType === "marked" && isMarked);
+
+    if (match) {
+      list.push({
+        ...q,
+        origQNum: q.origQNum || q.qNum || (idx + 1),
+        qNum: list.length + 1
+      });
+    }
+  });
+  return list;
+}
+
+window.startSolutionsSubsetDrill = function(filterType, targetMode) {
+  const meta = SOLUTIONS_FILTER_META[filterType];
+  if (!meta) return;
+
+  let subset = getSolutionsSubsetQuestions(filterType);
+  if (!subset.length) {
+    return showSelectionToast(`No ${meta.label.toLowerCase()} questions to drill`);
+  }
+
+  if (isShuffleEnabled) {
+    subset = shuffleArray(subset);
+  }
+  subset = subset.map((q, idx) => ({
+    ...q,
+    origQNum: q.origQNum || q.qNum || (idx + 1),
+    qNum: idx + 1
+  }));
+
+  const fullCount = (testQuestions || []).length;
+  const subTitle = activeTest?.title || "Exam Solutions";
+  const subLabel = activeTest?.subject || activeSubject || "Assessment";
+
+  currentPracticeContext = {
+    type: "solutions_drill",
+    sourceFilter: filterType,
+    id: activeTest?.id || null
+  };
+  practiceFullQuestions = (testQuestions || []).map((q, idx) => ({
+    ...q,
+    origQNum: q.origQNum || q.qNum || (idx + 1)
+  }));
+  practiceQuestions = subset;
+  practiceBaseMetaSub = `${subLabel} • ${fullCount} Questions`;
+  activePracticeSubset = {
+    filter: filterType,
+    label: meta.label,
+    totalCount: fullCount,
+    returnView: "viewSolutions",
+    returnSolutionsFilter: filterType
+  };
+
+  const tEl = document.getElementById("practiceSetTitle");
+  const subEl = document.getElementById("practiceMetaSub");
+  if (tEl) {
+    tEl.innerText = subTitle;
+    tEl.title = subTitle;
+  }
+  if (subEl) {
+    subEl.innerText = `${subLabel} • ${meta.label} (${subset.length} of ${fullCount})`;
+  }
+
+  switchView("viewPractice", true);
+  history.replaceState({ page: "practice-subset", view: "viewPractice", filter: filterType }, "", "#practice_subset");
+  window.setPracticeMode(targetMode, { preserveSubset: true });
+};
+
 function renderSolutionsUI() {
   const container = document.getElementById("solutionsContainer");
+
   if (!container) return;
   container.innerHTML = "";
 
@@ -9040,8 +9166,43 @@ function renderSolutionsUI() {
     visibleCount++;
     frag.appendChild(buildQuestionCardDOM(q, idx, 'review', mockReviewState));
   });
-  if (visibleCount > 0) container.appendChild(frag);
 
+  let solDrillDock = document.getElementById("solutionsSubsetDrillDock");
+  if (!solDrillDock) {
+    solDrillDock = document.createElement("div");
+    solDrillDock.id = "solutionsSubsetDrillDock";
+    solDrillDock.className = "subset-drill-dock";
+    container.parentNode.insertBefore(solDrillDock, container);
+  }
+
+  const solMeta = SOLUTIONS_FILTER_META[currentSolutionsFilter];
+  if (solMeta && visibleCount > 0) {
+    const solSubHtml = currentSolutionsFilter === "priority"
+      ? buildWeakBreakdownHtml(wrongCount, skippedCount, markedCount)
+      : `${visibleCount} of ${totalCount} Qs`;
+    solDrillDock.className = `subset-drill-dock show-dock ${solMeta.tone}`;
+    solDrillDock.innerHTML = `
+      <div class="read-drill-bar">
+        <div class="read-drill-info">
+          <span class="read-drill-icon" aria-hidden="true">${solMeta.icon}</span>
+          <div class="read-drill-copy">
+            <span class="read-drill-text">${visibleCount} ${solMeta.label}</span>
+            ${solSubHtml ? `<span class="read-drill-sub">${solSubHtml}</span>` : ""}
+          </div>
+        </div>
+        <div class="read-drill-actions">
+          <button type="button" class="btn-drill-shuffle ${isShuffleEnabled ? "is-active" : ""}" onclick="toggleReadDrillShuffle()" aria-pressed="${isShuffleEnabled ? "true" : "false"}" title="${isShuffleEnabled ? "Shuffle ON for drill (Tap to turn Off)" : "Shuffle OFF for drill (Tap to turn On)"}">${DRILL_SHUFFLE_SVG}</button>
+          <span class="read-drill-sep" aria-hidden="true"></span>
+          <button type="button" class="btn-read-drill drill-quiz" onclick="startSolutionsSubsetDrill('${currentSolutionsFilter}', 'quiz')" title="Drill these ${visibleCount} questions in Instant Quiz">${getModeSvg("quiz", 13)}<span>Quiz</span></button>
+          <button type="button" class="btn-read-drill drill-fc" onclick="startSolutionsSubsetDrill('${currentSolutionsFilter}', 'flashcards')" title="Drill these ${visibleCount} questions as Flashcards">${getModeSvg("flashcards", 13)}<span>Cards</span></button>
+        </div>
+      </div>
+    `;
+  } else {
+    solDrillDock.className = "subset-drill-dock";
+    solDrillDock.innerHTML = "";
+  }
+  if (visibleCount > 0) container.appendChild(frag);
 
   // 5. Clean Slate Empty Notice
   if (visibleCount === 0) {
@@ -10285,6 +10446,9 @@ window.launchPracticeMode = async function(testId, mode, focusQuestionId = null)
   currentPracticeContext = { type: 'test', id: testId };
 
   switchView("viewPractice", true);
+  document.getElementById("readFixedFilterBar")?.classList.remove("show-dock");
+  const prevDrillDock = document.getElementById("readSubsetDrillDock");
+  if (prevDrillDock) { prevDrillDock.className = "subset-drill-dock"; prevDrillDock.innerHTML = ""; }
 
   const container = document.getElementById("practiceContainer");
   const tEl = document.getElementById("practiceSetTitle");
@@ -10352,21 +10516,51 @@ window.launchPracticeMode = async function(testId, mode, focusQuestionId = null)
 const DRILL_SHUFFLE_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>`;
 
 function getPracticeSubsetFilterMeta(filterKey) {
-  return filterKey === "last_weak"
-    ? { label: "Last Weak", icon: "🎯", tone: "is-weak" }
-    : { label: "Starred", icon: "⭐", tone: "is-starred" };
+  if (SOLUTIONS_FILTER_META[filterKey]) return SOLUTIONS_FILTER_META[filterKey];
+  if (filterKey === "last_weak") return { label: "Last Weak", icon: DRILL_FILTER_SVGS.target, tone: "is-weak" };
+  if (filterKey === "remaining") return { label: "Remaining", icon: DRILL_FILTER_SVGS.target, tone: "is-weak" };
+  return { label: "Starred", icon: DRILL_FILTER_SVGS.starred, tone: "is-starred" };
 }
 
-function buildReadSubsetDrillBarHtml(filterKey, count) {
+const WEAK_PRIORITY_RANK = { wrong: 0, skipped: 1, marked_right: 2 };
+
+function buildOrigQAnchorHtml(q) {
+  if (!activePracticeSubset || !q?.origQNum || Number(q.origQNum) === Number(q.qNum)) return "";
+  return `<span class="orig-q-anchor" title="Original Question #${q.origQNum} in this set">#${q.origQNum}</span>`;
+}
+
+function buildPrevWeakTagHtml(qId) {
+  if (activePracticeSubset?.filter !== "last_weak") return "";
+  const st = getReadLastWeakStatus(qId);
+  if (!st) return "";
+  const cfg = st === "wrong"
+    ? { label: "Prev: Wrong", cls: "is-wrong" }
+    : (st === "skipped"
+      ? { label: "Prev: Skipped", cls: "is-skipped" }
+      : { label: "Prev: Marked", cls: "is-marked" });
+  return `<span class="prev-weak-tag ${cfg.cls}" title="Your status on this question in the last exam attempt">${cfg.label}</span>`;
+}
+
+function buildReadSubsetDrillBarHtml(filterKey, count, subHtml = "") {
   const meta = getPracticeSubsetFilterMeta(filterKey);
+  const labelText = filterKey === "last_weak" ? `${count} Weak` : `${count} ${meta.label}`;
+  const fallbackSub = filterKey === "starred" ? "Focus subset" : "Priority drill";
+  const subTitle = filterKey === "last_weak"
+    ? `Wrong · Skipped · Marked (${isShuffleEnabled ? "Shuffled" : "Priority Order: Wrong → Skipped → Marked"})`
+    : "Drill only starred questions in this set";
+
   return `
     <div id="readSubsetDrillBar" class="read-drill-bar ${meta.tone}">
       <div class="read-drill-info">
-        <span class="read-drill-icon">${meta.icon}</span>
-        <span id="readDrillCountText" class="read-drill-text">${count} ${meta.label}</span>
+        <span class="read-drill-icon" aria-hidden="true">${meta.icon}</span>
+        <div class="read-drill-copy">
+          <span id="readDrillCountText" class="read-drill-text">${labelText}</span>
+          <span class="read-drill-sub" title="${subTitle}">${subHtml || fallbackSub}</span>
+        </div>
       </div>
       <div class="read-drill-actions">
         <button type="button" id="btnReadDrillShuffle" class="btn-drill-shuffle ${isShuffleEnabled ? "is-active" : ""}" onclick="toggleReadDrillShuffle()" aria-pressed="${isShuffleEnabled ? "true" : "false"}" title="${isShuffleEnabled ? "Shuffle ON for drill (Tap to turn Off)" : "Shuffle OFF for drill (Tap to turn On)"}">${DRILL_SHUFFLE_SVG}</button>
+        <span class="read-drill-sep" aria-hidden="true"></span>
         <button type="button" class="btn-read-drill drill-quiz" onclick="startReadSubsetDrill('${filterKey}', 'quiz')" title="Practice only these ${count} questions in Instant Quiz">${getModeSvg("quiz", 13)}<span>Quiz</span></button>
         <button type="button" class="btn-read-drill drill-fc" onclick="startReadSubsetDrill('${filterKey}', 'flashcards')" title="Practice only these ${count} questions as Flashcards">${getModeSvg("flashcards", 13)}<span>Cards</span></button>
       </div>
@@ -10386,7 +10580,7 @@ function buildPracticeSubsetBannerHtml(extraClass = "") {
         <span class="subset-banner-label">${meta.label} Drill <strong>(${subsetCount}/${totalCount})</strong></span>
       </div>
       <div class="subset-banner-actions">
-        <button type="button" class="btn-subset-exit" onclick="exitPracticeSubsetDrill('read')" title="Return to Read Mode (${meta.label})">← Read</button>
+        <button type="button" class="btn-subset-exit" onclick="exitPracticeSubsetDrill('read')" title="Return to ${activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read Mode"} (${meta.label})">← ${activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read"}</button>
         <button type="button" class="btn-subset-exit is-full" onclick="exitPracticeSubsetDrill(activePracticeMode)" title="Switch to all ${totalCount} questions">Full (${totalCount})</button>
       </div>
     </div>
@@ -10412,6 +10606,12 @@ window.startReadSubsetDrill = function(filterType, targetMode) {
 
   if (isShuffleEnabled) {
     subset = shuffleArray(subset);
+  } else if (filterType === "last_weak") {
+    subset.sort((a, b) => {
+      const rA = WEAK_PRIORITY_RANK[getReadLastWeakStatus(a.id)] ?? 3;
+      const rB = WEAK_PRIORITY_RANK[getReadLastWeakStatus(b.id)] ?? 3;
+      return rA !== rB ? rA - rB : ((a.origQNum || a.qNum || 0) - (b.origQNum || b.qNum || 0));
+    });
   }
   subset = subset.map((q, idx) => ({
     ...q,
@@ -10429,11 +10629,81 @@ window.startReadSubsetDrill = function(filterType, targetMode) {
     subEl.innerText = `${prefix} • ${meta.label} (${subset.length} of ${source.length})`;
   }
 
+  if (history.state?.page !== "practice-subset") {
+    history.pushState({ page: "practice-subset", view: "viewPractice", filter: filterType }, "", "#practice_subset");
+  }
   window.setPracticeMode(targetMode, { preserveSubset: true });
 };
 
-window.exitPracticeSubsetDrill = function(targetMode = "read") {
-  const returnFilter = activePracticeSubset?.filter || "all";
+window.startQuizRemainingDrill = function(targetMode = "quiz") {
+  if (!practiceQuestions?.length) return;
+  const remainingEntries = [];
+  practiceQuestions.forEach((q, idx) => {
+    const ans = localQuizState.answers[idx];
+    if (!ans || !ans.isCorrect) {
+      remainingEntries.push({ q, isWrong: Boolean(ans) });
+    }
+  });
+
+  if (!remainingEntries.length) {
+    return showSelectionToast("All questions already answered correctly!");
+  }
+
+  let nextList = isShuffleEnabled
+    ? shuffleArray(remainingEntries).map(e => e.q)
+    : remainingEntries
+        .sort((a, b) => (a.isWrong === b.isWrong ? 0 : (a.isWrong ? -1 : 1)))
+        .map(e => e.q);
+
+  nextList = nextList.map((q, idx) => ({
+    ...q,
+    origQNum: q.origQNum || q.qNum || (idx + 1),
+    qNum: idx + 1
+  }));
+
+  const totalCount = activePracticeSubset?.totalCount || practiceFullQuestions.length || practiceQuestions.length;
+  const returnReadFilter = activePracticeSubset?.returnReadFilter || (
+    (activePracticeSubset?.filter === "starred" || activePracticeSubset?.filter === "last_weak")
+      ? activePracticeSubset.filter
+      : "all"
+  );
+
+  practiceQuestions = nextList;
+  activePracticeSubset = {
+    filter: "remaining",
+    label: "Remaining",
+    totalCount,
+    returnReadFilter,
+    returnView: activePracticeSubset?.returnView || null,
+    returnSolutionsFilter: activePracticeSubset?.returnSolutionsFilter || null
+  };
+
+
+  const subEl = document.getElementById("practiceMetaSub");
+  if (subEl) {
+    const prefix = (practiceBaseMetaSub || subEl.innerText || "Practice").split("•")[0].trim();
+    subEl.innerText = `${prefix} • Remaining (${nextList.length} of ${totalCount})`;
+  }
+
+  if (history.state?.page !== "practice-subset") {
+    history.pushState({ page: "practice-subset", view: "viewPractice", filter: "remaining" }, "", "#practice_subset");
+  }
+  window.setPracticeMode(targetMode, { preserveSubset: true });
+};
+
+window.exitPracticeSubsetDrill = function(targetMode = "read", fromPopState = false) {
+  if (!fromPopState && history.state?.page === "practice-subset") {
+    pendingSubsetExitMode = targetMode;
+    history.back();
+    return;
+  }
+  pendingSubsetExitMode = null;
+  const prevSubset = activePracticeSubset;
+  const returnFilter = prevSubset?.returnReadFilter || (
+    (prevSubset?.filter === "starred" || prevSubset?.filter === "last_weak")
+      ? prevSubset.filter
+      : "all"
+  );
   const restored = (practiceFullQuestions.length ? practiceFullQuestions : (practiceQuestions || [])).map((q, idx) => ({
     ...q,
     qNum: q.origQNum || (idx + 1)
@@ -10447,9 +10717,20 @@ window.exitPracticeSubsetDrill = function(targetMode = "read") {
     subEl.innerText = practiceBaseMetaSub;
   }
 
+  if (prevSubset?.returnView === "viewSolutions" && targetMode === "read") {
+    currentSolutionsFilter = prevSubset.returnSolutionsFilter || "all";
+    switchView("viewSolutions", false);
+    history.replaceState({ view: "viewSolutions" }, "", "#viewSolutions");
+    renderSolutionsUI();
+    return;
+  }
+
   if (targetMode === "read") {
     window.setPracticeMode("read", { preserveSubset: true, readFilter: returnFilter });
   } else {
+    if (prevSubset?.returnView === "viewSolutions") {
+      history.pushState({ page: "sub-view", view: "viewPractice" }, "", "#viewPractice");
+    }
     if (isShuffleEnabled) {
       practiceQuestions = shuffleArray(practiceQuestions).map((q, idx) => ({ ...q, qNum: idx + 1 }));
     }
@@ -10463,8 +10744,16 @@ function renderReadUI() {
   container.innerHTML = "";
 
   const totalQ = practiceQuestions.length;
-  const stCount = practiceQuestions.filter(q => isQuestionStarred(q.id)).length;
-  const weakCount = practiceQuestions.filter(q => Boolean(getReadLastWeakStatus(q.id))).length;
+  let stCount = 0, weakW = 0, weakS = 0, weakM = 0;
+  practiceQuestions.forEach(q => {
+    if (isQuestionStarred(q.id)) stCount++;
+    const ws = getReadLastWeakStatus(q.id);
+    if (ws === "wrong") weakW++;
+    else if (ws === "skipped") weakS++;
+    else if (ws === "marked_right") weakM++;
+  });
+  const weakCount = weakW + weakS + weakM;
+
   if (localReadState.filter === "last_weak" && weakCount === 0) {
     localReadState.filter = "all";
   }
@@ -10514,8 +10803,24 @@ function renderReadUI() {
     renderedCount > 0 &&
     (localReadState.filter === "starred" || localReadState.filter === "last_weak");
 
+  let readDrillDock = document.getElementById("readSubsetDrillDock");
+  if (!readDrillDock) {
+    readDrillDock = document.createElement("div");
+    readDrillDock.id = "readSubsetDrillDock";
+    readDrillDock.className = "subset-drill-dock";
+    container.parentNode.insertBefore(readDrillDock, container);
+  }
+
   if (canShowDrillBar) {
-    container.insertAdjacentHTML("beforeend", buildReadSubsetDrillBarHtml(localReadState.filter, renderedCount));
+    const drillMeta = getPracticeSubsetFilterMeta(localReadState.filter);
+    const weakBreakdownHtml = localReadState.filter === "last_weak"
+      ? buildWeakBreakdownHtml(weakW, weakS, weakM)
+      : "";
+    readDrillDock.className = `subset-drill-dock show-dock ${drillMeta.tone}`;
+    readDrillDock.innerHTML = buildReadSubsetDrillBarHtml(localReadState.filter, renderedCount, weakBreakdownHtml);
+  } else {
+    readDrillDock.className = "subset-drill-dock";
+    readDrillDock.innerHTML = "";
   }
   container.appendChild(frag);
 
@@ -10678,6 +10983,15 @@ function renderQuizUI() {
             </div>
           `}
         </div>
+        ${(wrCount + unattCount > 0 && wrCount + unattCount < totalQ) ? `
+          <div class="quiz-remaining-bar">
+            <span class="quiz-remaining-text">🎯 <strong>${wrCount + unattCount}</strong> left (${[wrCount ? `${wrCount}W` : "", unattCount ? `${unattCount}S` : ""].filter(Boolean).join(" · ")})</span>
+            <div class="quiz-remaining-actions">
+              <button type="button" class="btn-read-drill drill-quiz" onclick="startQuizRemainingDrill('quiz')" title="Drill only the ${wrCount + unattCount} remaining questions in Quiz">${getModeSvg("quiz", 12)}<span>Drill Quiz</span></button>
+              <button type="button" class="btn-read-drill drill-fc" onclick="startQuizRemainingDrill('flashcards')" title="Drill only the ${wrCount + unattCount} remaining questions as Flashcards">${getModeSvg("flashcards", 12)}<span>Cards</span></button>
+            </div>
+          </div>
+        ` : ""}
         <div class="quiz-filter-strip">${filterStripHtml}</div>
       `;
       container.appendChild(banner);
@@ -10882,7 +11196,7 @@ window.unstarMasteredQuestionsBatch = async function(questionIds, onAfterUpdate 
 
   refreshLibraryExplorerIfVisible();
   if (document.getElementById("viewDashboard")?.style.display === "flex") renderHomePlaylists();
-  if (typeof onAfterUpdate === "function") onAfterUpdate();
+  if (typeof onAfterUpdate === "function") onAfterUpdate(false);
 
   const undoFn = async () => {
     backupRecords.forEach(rec => userStarredQuestionIdSet.add(String(rec.question_id)));
@@ -10899,7 +11213,7 @@ window.unstarMasteredQuestionsBatch = async function(questionIds, onAfterUpdate 
     });
     refreshLibraryExplorerIfVisible();
     if (document.getElementById("viewDashboard")?.style.display === "flex") renderHomePlaylists();
-    if (typeof onAfterUpdate === "function") onAfterUpdate();
+    if (typeof onAfterUpdate === "function") onAfterUpdate(true);
     await supabaseClient.from("starred_questions").upsert(backupRecords.map(r => ({ ...r, student_roll: roll })), { onConflict: "student_roll,question_id" });
     showSelectionToast(`Restored ${backupRecords.length} starred question${backupRecords.length === 1 ? "" : "s"}`);
   };
@@ -10913,6 +11227,7 @@ window.unstarMasteredQuestionsBatch = async function(questionIds, onAfterUpdate 
   }
 };
 
+
 window.triggerQuizUnstarMastered = function() {
   const ids = practiceQuestions
     .filter((q, idx) => localQuizState.answers[idx]?.isCorrect && isQuestionStarred(q.id))
@@ -10924,9 +11239,15 @@ window.triggerExamUnstarMastered = function() {
   const ids = window._pendingExamMasteredStarIds || [];
   if (!ids.length) return;
   window._pendingExamMasteredStarIds = [];
-  unstarMasteredQuestionsBatch(ids, () => {
+  unstarMasteredQuestionsBatch(ids, (isUndo) => {
     const bar = document.getElementById("examUnstarMasteredBar");
-    if (bar) {
+    if (!bar) return;
+    if (isUndo) {
+      window._pendingExamMasteredStarIds = ids;
+      bar.style.background = "var(--warning-bg-subtle)";
+      bar.style.borderColor = "var(--warning-border)";
+      bar.innerHTML = `<span style="font-size:11.5px; font-weight:700; color:var(--text-main);">⭐ <strong>${ids.length}</strong> starred ${ids.length === 1 ? "question" : "questions"} solved right</span><button type="button" id="btnExamUnstarMastered" onclick="triggerExamUnstarMastered()" style="height:28px; padding:0 11px; border-radius:6px; border:1px solid var(--success-border); background:var(--success-bg-subtle); color:var(--success-dark); font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">Unstar Mastered</button>`;
+    } else {
       bar.style.background = "var(--success-bg-subtle)";
       bar.style.borderColor = "var(--success-border)";
       bar.innerHTML = `<span style="font-size:11.5px; font-weight:800; color:var(--success-dark);">✓ ${ids.length} mastered ${ids.length === 1 ? "question" : "questions"} unstarred</span>`;
@@ -11010,16 +11331,29 @@ function renderFlashcardCardDOM() {
 
   // 1. Completion State (All Backlog & Leaks 100% Cleared)
   if (!flashcardDeck.length) {
+    const firstTryCount = flashcardCleanMasteredIdSet.size;
+    const cleanStarIds = Array.from(flashcardCleanMasteredIdSet).filter(id => isQuestionStarred(id));
+    const unstarBtnLabel = firstTryCount === flashcardOriginalCount
+      ? `✨ Unstar Mastered (${cleanStarIds.length})`
+      : `✨ Unstar First-Try (${cleanStarIds.length})`;
+    const unstarBarHtml = cleanStarIds.length > 0
+      ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:9px 12px; margin-bottom:18px; border-radius:9px; background:var(--warning-bg-subtle); border:1px solid var(--warning-border); text-align:left;">
+           <span style="font-size:11.5px; font-weight:700; color:var(--text-main);">⭐ <strong>${cleanStarIds.length}</strong> starred recalled on 1st try</span>
+           <button type="button" onclick="triggerFlashcardUnstarMastered()" title="Unstar only questions mastered on first try without hitting Forgot/Hard" style="height:28px; padding:0 11px; border-radius:6px; border:1px solid var(--success-border); background:var(--success-bg-subtle); color:var(--success-dark); font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">${unstarBtnLabel}</button>
+         </div>`
+      : "";
     const subsetDoneActions = activePracticeSubset
-      ? `<button type="button" class="btn-secondary" style="height: 38px; padding: 0 16px; font-size: 12.5px;" onclick="exitPracticeSubsetDrill('read')">← Back to Read</button>
+      ? `<button type="button" class="btn-secondary" style="height: 38px; padding: 0 16px; font-size: 12.5px;" onclick="exitPracticeSubsetDrill('read')">← Back to ${activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read"}</button>
+
          <button type="button" class="btn-secondary" style="height: 38px; padding: 0 16px; font-size: 12.5px;" onclick="exitPracticeSubsetDrill('flashcards')">Full Set (${activePracticeSubset.totalCount})</button>`
       : "";
     container.innerHTML = `
       ${buildPracticeSubsetBannerHtml("is-fc-width")}
-      <div class="practice-loader-card" style="padding: 40px 24px; animation: modalFadeIn 0.3s ease-out;">
-        <div style="font-size: 48px; margin-bottom: 12px;">🏆</div>
+      <div class="practice-loader-card" style="padding: 36px 22px; animation: modalFadeIn 0.3s ease-out;">
+        <div style="font-size: 46px; margin-bottom: 10px;">🏆</div>
         <h3 style="font-size: 18px; font-weight: 800; color: var(--tcs-blue-header); margin-bottom: 6px;">Deck Fully Conquered!</h3>
-        <p style="font-size: 12.5px; color: var(--text-muted); margin-bottom: 24px; line-height: 1.5;">Zero recall leaks remaining. All ${flashcardOriginalCount} questions verified in active memory.</p>
+        <p style="font-size: 12.5px; color: var(--text-muted); margin-bottom: 18px; line-height: 1.5;">All ${flashcardOriginalCount} questions verified in active memory${flashcardOriginalCount > 0 ? ` • First-try recall: <strong style="color:var(--success-dark); font-family:var(--font-mono);">${firstTryCount}/${flashcardOriginalCount}</strong>` : ""}.</p>
+        ${unstarBarHtml}
         <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:8px;">
           <button type="button" class="btn-primary" style="height: 38px; padding: 0 20px; font-size: 12.5px;" onclick="resetFlashcardDeck()">
             <span>↺ Restart Deck</span>
@@ -11063,8 +11397,12 @@ function renderFlashcardCardDOM() {
       <div class="flashcard-3d-card" id="flashcardBox" onclick="toggleFlashcard3DFlip()">
         <!-- FRONT FACE -->
         <div class="flashcard-face flashcard-front">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <span class="briefing-badge">Q${q.qNum}.</span>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 8px;">
+            <div style="display:inline-flex; align-items:center; gap:6px; min-width:0;">
+              <span class="briefing-badge">Q${q.qNum}.</span>
+              ${buildOrigQAnchorHtml(q)}
+              ${buildPrevWeakTagHtml(q.id)}
+            </div>
             <div style="display:flex; align-items:center; gap:6px;">
               <button type="button" class="btn-note-q ${fcNote ? 'has-note' : ''}" data-note-qid="${q.id}" onclick="event.stopPropagation(); openQuestionNoteSheet('flashcards', 0)" title="${fcNote ? 'Edit Memory Trick / Note' : 'Add Memory Trick / Note'}">${noteIconSvg}</button>
               <button type="button" class="btn-flag-q ${isQuestionFlagged(q.id) ? 'flagged' : ''}" data-flag-qid="${q.id}" onclick="event.stopPropagation(); openQuestionFlagSheet('flashcards', 0)" title="Flag Question for Backend Fix">${flagIconSvg}</button>
@@ -11145,11 +11483,15 @@ window.toggleFlashcard3DFlip = function() {
 window.handleFlashcardGrading = async function(isMastered) {
   if (!flashcardDeck.length) return;
   const currentQ = flashcardDeck.shift(); // Remove from front
+  const qId = currentQ?.id ? String(currentQ.id) : "";
 
   if (isMastered) {
     flashcardMasteredCount++;
-    // Database sync yahan se poori tarah hata diya gaya hai
+    if (qId && !flashcardMissedIdSet.has(qId)) {
+      flashcardCleanMasteredIdSet.add(qId);
+    }
   } else {
+    if (qId) flashcardMissedIdSet.add(qId);
     // 🚀 ZERO-LEAK RE-QUEUE: Insert exactly 3 cards deeper in the current deck
     const reinsertIndex = Math.min(flashcardDeck.length, 3);
     flashcardDeck.splice(reinsertIndex, 0, currentQ);
@@ -11158,6 +11500,13 @@ window.handleFlashcardGrading = async function(isMastered) {
   isFlashcardFlipped = false;
   renderFlashcardCardDOM();
 };
+
+window.triggerFlashcardUnstarMastered = function() {
+  const ids = Array.from(flashcardCleanMasteredIdSet).filter(id => isQuestionStarred(id));
+  if (!ids.length) return;
+  unstarMasteredQuestionsBatch(ids, () => renderFlashcardCardDOM());
+};
+
 
 // ⌨️ SINGLE-KEY PC PRODUCTIVITY FLOW
 function setupFlashcardKeyboardShortcuts() {
@@ -11309,7 +11658,11 @@ window.setPracticeMode = function(modeKey, opts = {}) {
       readBar.classList.remove("show-dock");
     }
   }
-
+  const readDrillDock = document.getElementById("readSubsetDrillDock");
+  if (readDrillDock && targetMode !== "read") {
+    readDrillDock.className = "subset-drill-dock";
+    readDrillDock.innerHTML = "";
+  }
   const modeTitles = {
     read: "Read Mode",
     quiz: "Instant Quiz",
@@ -11328,11 +11681,12 @@ window.setPracticeMode = function(modeKey, opts = {}) {
     flashcardDeck = (practiceQuestions && practiceQuestions.length) ? [...practiceQuestions] : [];
     flashcardOriginalCount = flashcardDeck.length;
     flashcardMasteredCount = 0;
+    flashcardMissedIdSet.clear();
+    flashcardCleanMasteredIdSet.clear();
     isFlashcardFlipped = false;
     setupFlashcardKeyboardShortcuts();
     renderFlashcardCardDOM();
   }
-
   scrollToTopOfPractice();
 };
 
@@ -11342,9 +11696,12 @@ window.resetFlashcardDeck = function() {
   flashcardDeck = [...practiceQuestions];
   flashcardOriginalCount = practiceQuestions.length;
   flashcardMasteredCount = 0;
+  flashcardMissedIdSet.clear();
+  flashcardCleanMasteredIdSet.clear();
   isFlashcardFlipped = false;
   renderFlashcardCardDOM();
 };
+
 
 // 🎛️ MODAL POPUP CONTROLLERS (ONLY ONCE)
 window.openPracticeModeSwitcher = function() {
@@ -11359,6 +11716,24 @@ window.openPracticeModeSwitcher = function() {
     const btn = document.getElementById(`modeBtn_${m}`);
     if (btn) btn.classList.toggle("active-mode", m === activePracticeMode);
   });
+
+  let subNote = document.getElementById("modeSwitcherSubsetNote");
+  if (activePracticeSubset) {
+    const meta = getPracticeSubsetFilterMeta(activePracticeSubset.filter);
+    const totalCount = activePracticeSubset.totalCount || practiceFullQuestions.length || practiceQuestions.length;
+    if (!subNote) {
+      subNote = document.createElement("div");
+      subNote.id = "modeSwitcherSubsetNote";
+      subNote.className = "mode-switcher-subset-note";
+      const headRow = sheet.querySelector(".sheet-header-row");
+      if (headRow) headRow.insertAdjacentElement("afterend", subNote);
+    }
+    const exitHint = activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read";
+    subNote.innerHTML = `<span>${meta.icon}</span><span><strong>${meta.label} (${practiceQuestions.length}/${totalCount})</strong> · Quiz ↔ Cards stay in subset; ${exitHint} returns & Exam uses full set.</span>`;
+    subNote.style.display = "flex";
+  } else if (subNote) {
+    subNote.style.display = "none";
+  }
 
   overlay.style.display = "block";
   overlay.style.pointerEvents = "auto";
@@ -11460,7 +11835,9 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     } else {
       badgeHtml = `<span id="quizBadge_${idx}" class="sol-status-badge" style="display:none;"></span>`;
     }
+    badgeHtml += buildPrevWeakTagHtml(q.id);
   } else if (isRead && stateObj?.filter === "last_weak") {
+
     const lastStatus = getReadLastWeakStatus(q.id);
     const markedDot = isReadLastWeakMarked(q.id)
       ? `<span class="sol-marked-dot" title="Marked for Review in last exam attempt" aria-label="Marked for Review"></span>`
@@ -11562,6 +11939,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     <div class="sol-q-header">
       <div class="sol-q-title-wrap">
         <span class="sol-q-title">${qHeadingText}</span>
+        ${isQuiz ? buildOrigQAnchorHtml(q) : ""}
         ${badgeHtml}
       </div>
       <div class="sol-q-actions">
@@ -11637,14 +12015,19 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
 function executeExamLaunchFromPractice() {
   if (!currentPracticeContext) return;
 
-  if (currentPracticeContext.type === 'test' && currentPracticeContext.id) {
-    launchAssessment(currentPracticeContext.id);
-  } else if (currentPracticeContext.type === 'booster') {
+  const ctxId = Number(currentPracticeContext.id);
+  if ((currentPracticeContext.type === 'test' || currentPracticeContext.type === 'solutions_drill') && ctxId > 0) {
+    launchAssessment(ctxId);
+  } else if (currentPracticeContext.type === 'booster' || (currentPracticeContext.type === 'solutions_drill' && ctxId === -1)) {
     launchBoosterMode('exam');
-  } else if (currentPracticeContext.type === 'mistake_bank') {
+  } else if (currentPracticeContext.type === 'mistake_bank' || (currentPracticeContext.type === 'solutions_drill' && ctxId === -3)) {
     launchSubjectMistakeMode('exam');
-  } else if (currentPracticeContext.type === 'starred_bank') {
-    launchStarredBankMode('exam', Boolean(currentPracticeContext.isTopicScoped), Boolean(currentPracticeContext.isCrossSubject));
+  } else if (currentPracticeContext.type === 'starred_bank' || (currentPracticeContext.type === 'solutions_drill' && (ctxId === -4 || ctxId === -5 || ctxId === -7))) {
+    const isTopic = currentPracticeContext.type === 'solutions_drill' ? ctxId === -5 : Boolean(currentPracticeContext.isTopicScoped);
+    const isCross = currentPracticeContext.type === 'solutions_drill' ? ctxId === -7 : Boolean(currentPracticeContext.isCrossSubject);
+    launchStarredBankMode('exam', isTopic, isCross);
+  } else if (currentPracticeContext.type === 'solutions_drill' && ctxId === -6) {
+    openCustomMockModal();
   }
 }
 
