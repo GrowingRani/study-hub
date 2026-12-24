@@ -733,8 +733,9 @@ function normalizeWeakSnapshot(raw) {
   if (!raw || typeof raw !== "object") return null;
   const wArr = Array.isArray(raw.w) ? raw.w.map(String).filter(Boolean) : [];
   const sArr = Array.isArray(raw.s) ? raw.s.map(String).filter(Boolean) : [];
-  if (!wArr.length && !sArr.length) return null;
-  return { wrongSet: new Set(wArr), skippedSet: new Set(sArr) };
+  const mArr = Array.isArray(raw.m) ? raw.m.map(String).filter(Boolean) : [];
+  if (!wArr.length && !sArr.length && !mArr.length) return null;
+  return { wrongSet: new Set(wArr), skippedSet: new Set(sArr), markedSet: new Set(mArr) };
 }
 
 function getActiveReadWeakSnapshot() {
@@ -748,8 +749,16 @@ function getReadLastWeakStatus(qId) {
   const idStr = String(qId);
   if (snap.wrongSet.has(idStr)) return "wrong";
   if (snap.skippedSet.has(idStr)) return "skipped";
+  if (snap.markedSet.has(idStr)) return "marked_right";
   return null;
 }
+
+function isReadLastWeakMarked(qId) {
+  const snap = getActiveReadWeakSnapshot();
+  if (!snap || !qId) return false;
+  return snap.markedSet.has(String(qId));
+}
+
 
 function getActiveReadFilterTabs() {
   const hasWeak = (practiceQuestions || []).some(q => Boolean(getReadLastWeakStatus(q.id)));
@@ -8626,9 +8635,11 @@ function renderScorecard() {
   const starredCorrectIds = [];
   const wrongQuestionIds = [];
   const skippedQuestionIds = [];
+  const markedQuestionIds = [];
   testQuestions.forEach((q, idx) => {
     const uAns = userResponses[idx]?.selected, st = userResponses[idx]?.status;
     const qSubj = q.subject || activeTest?.subject || activeSubject || "General Studies";
+    if (q.id && (st === 3 || st === 4)) markedQuestionIds.push(String(q.id));
 
     if (!uAns) { 
       unattempted++; 
@@ -8644,7 +8655,8 @@ function renderScorecard() {
       statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: false }); 
     }
   });
-  const weakSnapshot = activeTest.id > 0 ? { w: wrongQuestionIds, s: skippedQuestionIds } : null;
+  const weakSnapshot = activeTest.id > 0 ? { w: wrongQuestionIds, s: skippedQuestionIds, m: markedQuestionIds } : null;
+
   if (activeTest.id > 0) {
     lastAttemptWeakCache.set(String(activeTest.id), normalizeWeakSnapshot(weakSnapshot));
   }
@@ -10360,7 +10372,7 @@ function renderReadUI() {
       <span class="filter-badge" id="readStarredBadge">${stCount}</span>
     </button>
     ${weakCount > 0 ? `
-      <button type="button" class="read-filter-btn btn-last-weak ${localReadState.filter === 'last_weak' ? 'active' : ''}" onclick="filterReadMode('last_weak')" title="Wrong & Skipped questions from your last exam attempt">
+      <button type="button" class="read-filter-btn btn-last-weak ${localReadState.filter === 'last_weak' ? 'active' : ''}" onclick="filterReadMode('last_weak')" title="Wrong, Skipped & Marked questions from your last exam attempt">
         <span>Last Weak</span>
         <span class="filter-badge" id="readWeakBadge">${weakCount}</span>
       </button>
@@ -11280,10 +11292,15 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     }
   } else if (isRead && stateObj?.filter === "last_weak") {
     const lastStatus = getReadLastWeakStatus(q.id);
+    const markedDot = isReadLastWeakMarked(q.id)
+      ? `<span class="sol-marked-dot" title="Marked for Review in last exam attempt" aria-label="Marked for Review"></span>`
+      : "";
     if (lastStatus === "wrong") {
-      badgeHtml = `<span class="sol-status-badge sol-status-incorrect" title="Wrong in your last exam attempt">Wrong</span>`;
+      badgeHtml = `<span class="sol-status-badge sol-status-incorrect" title="Wrong in your last exam attempt">Wrong</span>${markedDot}`;
     } else if (lastStatus === "skipped") {
-      badgeHtml = `<span class="sol-status-badge sol-status-unattempted" title="Skipped in your last exam attempt">Skipped</span>`;
+      badgeHtml = `<span class="sol-status-badge sol-status-unattempted" title="Skipped in your last exam attempt">Skipped</span>${markedDot}`;
+    } else if (lastStatus === "marked_right") {
+      badgeHtml = `<span class="sol-status-badge sol-status-correct" title="Right, but Marked for Review in your last exam attempt">Right</span>${markedDot}`;
     }
   }
 
