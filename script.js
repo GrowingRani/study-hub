@@ -1205,6 +1205,52 @@ function openQuestionQuickActionPill(mode, idx, clientX, clientY) {
   }, 4500);
 }
 
+function initCardDoubleTapStar() {
+  ["practiceContainer", "solutionsContainer"].forEach(containerId => {
+    const el = document.getElementById(containerId);
+    if (!el || el.dataset.dtapBound) return;
+    el.dataset.dtapBound = "1";
+
+    let lastCardId = "";
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+
+    el.addEventListener("touchend", (e) => {
+      if (window.innerWidth > 768) return;
+      if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
+      if (e.target.closest("button, .sol-personal-note")) return;
+
+      const card = e.target.closest(".solution-card");
+      const match = card ? /^(read|quiz|review)Card_(\d+)$/.exec(card.id || "") : null;
+      if (!match) return;
+
+      const mode = match[1];
+      const idx = Number(match[2]);
+      const isQuizUnanswered = mode === "quiz" && localQuizState.answers?.[idx] === undefined && !localQuizState.isFinished;
+      if (isQuizUnanswered && e.target.closest(`#quizOpts_${idx}`)) return;
+
+      const touch = e.changedTouches[0];
+      const now = Date.now();
+      const dt = now - lastTapTime;
+      const dx = Math.abs(touch.clientX - lastTapX);
+      const dy = Math.abs(touch.clientY - lastTapY);
+
+      if (card.id === lastCardId && dt > 0 && dt < 320 && dx < 28 && dy < 28) {
+        lastTapTime = 0;
+        lastCardId = "";
+        if (e.cancelable) e.preventDefault();
+        window.toggleQuestionStar(mode, idx, true);
+      } else {
+        lastCardId = card.id;
+        lastTapTime = now;
+        lastTapX = touch.clientX;
+        lastTapY = touch.clientY;
+      }
+    }, { passive: false });
+  });
+}
+
 window.addEventListener("DOMContentLoaded", () => {
 
   document.documentElement.style.overscrollBehaviorY = 'none'; 
@@ -1224,6 +1270,7 @@ window.addEventListener("DOMContentLoaded", () => {
   initAnalyticsCarousels();
   initPlaylistSwipeGestures();
   initGlobalLongPress();
+  initCardDoubleTapStar();
   syncCanonicalModeIcons();
 
   let _resizeNavTimer = null;
@@ -1383,6 +1430,25 @@ function renderViewDOM(viewId) {
   updateDesktopNav(viewId);
 }
 
+let libraryExplorerDirty = false;
+
+function isLibraryExplorerVisible() {
+  return Boolean(
+    activeSubject &&
+    document.getElementById("viewLibrary")?.style.display === "flex" &&
+    document.getElementById("setsExplorerStage")?.style.display === "block"
+  );
+}
+
+function refreshLibraryExplorerIfVisible() {
+  if (isLibraryExplorerVisible()) {
+    libraryExplorerDirty = false;
+    renderTopicSets();
+  } else if (activeSubject) {
+    libraryExplorerDirty = true;
+  }
+}
+
 window.switchView = function(viewId, pushHistory = true) {
   closeAllOverlaysAndPopups();
   const currentActiveView = Array.from(document.querySelectorAll('.view-screen')).find(v => v.style.display === 'flex')?.id;
@@ -1430,6 +1496,10 @@ window.switchView = function(viewId, pushHistory = true) {
   }
   if (viewId === 'viewProfile') {
     renderProfileFlaggedQueue();
+  }
+  if (viewId === 'viewLibrary' && libraryExplorerDirty && isLibraryExplorerVisible()) {
+    libraryExplorerDirty = false;
+    renderTopicSets();
   }
 
   if (pushHistory) {
@@ -3729,7 +3799,7 @@ async function mountDashboard(isInitialLoad = false) {
 
 }
 
-// 🚀 SINGLE-FLIGHT ATTEMPT HISTORY SYNC (ELIMINATES 3x DUPLICATE NETWORK CALLS)
+// 🚀 SINGLE-FLIGHT PAGINATED ATTEMPT HISTORY SYNC (1,000+ ROWS SAFE)
 async function syncAttemptHistory(forceRefresh = false) {
   if (!currentCandidate?.roll_number) return [];
   if (!forceRefresh && userAttemptHistory.length > 0 && (Date.now() - _lastAttemptFetchTime < 10000)) {
@@ -3740,13 +3810,30 @@ async function syncAttemptHistory(forceRefresh = false) {
   const roll = currentCandidate.roll_number;
   _attemptHistoryPromise = (async () => {
     try {
-      const { data: hist, error } = await supabaseClient
-        .from("test_attempts")
-        .select("test_id, score, total_correct, total_incorrect, attempt_date, time_spent_seconds")
-        .eq("student_roll", roll)
-        .order("attempt_date", { ascending: false });
-      if (!error && Array.isArray(hist)) {
-        userAttemptHistory = hist;
+      const allHist = [];
+      let from = 0;
+      const step = 1000;
+      let fetchFailed = false;
+
+      while (true) {
+        const { data: chunk, error } = await supabaseClient
+          .from("test_attempts")
+          .select("test_id, score, total_correct, total_incorrect, attempt_date, time_spent_seconds")
+          .eq("student_roll", roll)
+          .order("attempt_date", { ascending: false })
+          .range(from, from + step - 1);
+
+        if (error || !Array.isArray(chunk)) {
+          fetchFailed = true;
+          break;
+        }
+        allHist.push(...chunk);
+        if (chunk.length < step) break;
+        from += step;
+      }
+
+      if (!fetchFailed) {
+        userAttemptHistory = allHist;
         _lastAttemptFetchTime = Date.now();
         lastAttemptWeakCache.clear();
         appStorage.setJSON("cache_attempt_history_" + roll, userAttemptHistory);
@@ -6058,38 +6145,80 @@ window.togglePlaylistMembership = async function(pId, testId, inList, skipFullRe
 // 9. TELEMETRY, MISTAKE BANK & DEDUPLICATED NATURAL DICTIONARY SORT
 // ==========================================================================
 async function fetchWeakQuestions() {
-  if (!currentCandidate) return;
+  if (!currentCandidate?.roll_number) return;
+  const roll = currentCandidate.roll_number;
   try {
-    const { data: stats } = await supabaseClient.from("student_question_stats").select("*").eq("student_roll", currentCandidate.roll_number);
-    let weakQs = stats || []; 
-    const qIds = weakQs.map(q => q.question_id).filter(Boolean);
-    if (qIds.length > 0) {
-      const { data: fresh } = await supabaseClient.from('questions').select('id, content, options, correct_answer, explanation').in('id', qIds);
-      if (fresh) {
-        const freshMap = new Map(fresh.map(f => [String(f.id), f]));
-        const orphanStatIds = [];
-        userWeakQuestions = weakQs.reduce((acc, wq) => {
-          const liveQ = freshMap.get(String(wq.question_id));
-          if (liveQ) {
-            acc.push({ ...wq, question_data: liveQ });
-          } else if (wq.id) {
-            orphanStatIds.push(wq.id);
-          }
-          return acc;
-        }, []);
-        if (orphanStatIds.length > 0) {
-          supabaseClient.from("student_question_stats").delete().in("id", orphanStatIds).then(() => {});
-        }
-        cachedBoosterPool = null;
-        lastBoosterFetchTime = 0;
-        return; 
-      }
+    // 1. Lightweight paginated stats fetch (skips heavy question_data JSONB)
+    const weakQs = [];
+    let from = 0;
+    const step = 1000;
+    while (true) {
+      const { data: chunk, error } = await supabaseClient
+        .from("student_question_stats")
+        .select("id, question_id, subject, times_wrong, times_correct, mastery_streak, next_review_at, last_attempt_date")
+        .eq("student_roll", roll)
+        .range(from, from + step - 1);
+      if (error || !Array.isArray(chunk)) break;
+      weakQs.push(...chunk);
+      if (chunk.length < step) break;
+      from += step;
     }
-    userWeakQuestions = weakQs;
+
+    // 2. Hydrate live question text ONLY for active unmastered mistakes (streak < 4)
+    const activeUnmasteredIds = Array.from(new Set(
+      weakQs
+        .filter(q => (q.times_wrong || 0) > 0 && (q.mastery_streak || 0) < 4 && q.question_id)
+        .map(q => String(q.question_id))
+    ));
+
+    const missingIds = activeUnmasteredIds.filter(id => !_questionHydrationCache.has(id));
+    let allChunksOk = true;
+
+    if (missingIds.length > 0) {
+      const CHUNK = 150;
+      const chunkPromises = [];
+      for (let i = 0; i < missingIds.length; i += CHUNK) {
+        const slice = missingIds.slice(i, i + CHUNK);
+        chunkPromises.push(
+          supabaseClient
+            .from("questions")
+            .select("id, content, options, correct_answer, explanation")
+            .in("id", slice)
+        );
+      }
+      const results = await Promise.all(chunkPromises);
+      results.forEach(({ data, error }) => {
+        if (error || !Array.isArray(data)) {
+          allChunksOk = false;
+        } else {
+          data.forEach(f => _questionHydrationCache.set(String(f.id), f));
+        }
+      });
+    }
+
+    const orphanStatIds = [];
+    userWeakQuestions = weakQs.reduce((acc, wq) => {
+      const isActiveMistake = (wq.times_wrong || 0) > 0 && (wq.mastery_streak || 0) < 4;
+      if (!isActiveMistake) {
+        acc.push(wq);
+        return acc;
+      }
+      const liveQ = _questionHydrationCache.get(String(wq.question_id));
+      if (liveQ) {
+        acc.push({ ...wq, question_data: liveQ });
+      } else if (allChunksOk && wq.id) {
+        orphanStatIds.push(wq.id);
+      }
+      return acc;
+    }, []);
+
+    if (orphanStatIds.length > 0) {
+      supabaseClient.from("student_question_stats").delete().in("id", orphanStatIds).then(() => {});
+    }
     cachedBoosterPool = null;
     lastBoosterFetchTime = 0;
-  } catch (err) { 
-    console.error("Mistake Bank Load Error:", err); 
+  } catch (err) {
+    console.error("Mistake Bank Load Error:", err);
   }
 }
 
@@ -6436,9 +6565,7 @@ async function hydrateStarredQuestionIds(questionIds) {
     deadIds.forEach(id => userStarredQuestionIdSet.delete(id));
     userStarredQuestions = (userStarredQuestions || []).filter(s => !deadSet.has(String(s.question_id)));
     appStorage.setJSON("cache_starred_questions_" + currentCandidate.roll_number, userStarredQuestions);
-    if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
-      renderTopicSets();
-    }
+    refreshLibraryExplorerIfVisible();
     supabaseClient.from("starred_questions").delete().eq("student_roll", currentCandidate.roll_number).in("question_id", deadIds).then(() => {});
   }
 }
@@ -7456,6 +7583,7 @@ window.returnToSubjectHub = function(fromPopState = false) {
 };
 
 function renderTopicSets() {
+  libraryExplorerDirty = false;
   const container = document.getElementById("topicsContainer");
   if (!container) return;
 
@@ -7870,24 +7998,29 @@ function renderTopicSets() {
 const REVIEW_INTERVALS_DAYS = [1, 3, 6, 15];
 
 async function syncMistakeBank(payloads) {
-  if (!payloads?.length || !currentCandidate) return;
+  if (!payloads?.length || !currentCandidate?.roll_number) return;
   try {
-    const qIds = payloads.map(p => p.question_id ? String(p.question_id) : String(Math.abs((p.question_data?.content || "").length * 999)));
-    
+    const roll = currentCandidate.roll_number;
+    const dedupedPayloads = new Map();
+    payloads.forEach(p => {
+      const qId = p.question_id ? String(p.question_id) : String(Math.abs((p.question_data?.content || "").length * 999));
+      dedupedPayloads.set(qId, p);
+    });
+    const qIds = Array.from(dedupedPayloads.keys());
+
     const { data: existingRows } = await supabaseClient
       .from("student_question_stats")
       .select("id, question_id, times_wrong, times_correct, mastery_streak, next_review_at")
-      .eq("student_roll", currentCandidate.roll_number)
+      .eq("student_roll", roll)
       .in("question_id", qIds);
 
     const exMap = new Map((existingRows || []).map(r => [String(r.question_id), r]));
-    const updates = [];
+    const updateRows = [];
     const inserts = [];
     const now = new Date();
     const nowIso = now.toISOString();
 
-    for (const p of payloads) {
-      const qId = p.question_id ? String(p.question_id) : String(Math.abs((p.question_data?.content || "").length * 999));
+    for (const [qId, p] of dedupedPayloads.entries()) {
       const ex = exMap.get(qId);
 
       if (ex) {
@@ -7898,68 +8031,84 @@ async function syncMistakeBank(payloads) {
 
         if (p.isCorrect) {
           if (isDue) {
-            // Sahi attempt + Due date reached = Advance Streak
             nStreak = Math.min(4, nStreak + 1);
             let nRev = new Date();
             if (nStreak < 4) {
               nRev.setDate(nRev.getDate() + REVIEW_INTERVALS_DAYS[nStreak - 1]);
-              nRev.setHours(0, 0, 0, 0); // ⏰ Midnight anchor (Din me kisi bhi waqt attempt ho sake)
+              nRev.setHours(0, 0, 0, 0);
               nRevIso = nRev.toISOString();
             } else {
-              nRev.setFullYear(nRev.getFullYear() + 100); // 🏆 Permanently Mastered
+              nRev.setFullYear(nRev.getFullYear() + 100);
               nRevIso = nRev.toISOString();
             }
           }
-          // Agar Due nahi tha aur exam me sahi hua: Streak aur next_review_at freeze rahenge
         } else {
-          // ❌ Galti hui: Reset to Streak 0, Due Tomorrow Midnight
           nStreak = 0;
           let nRev = new Date();
           nRev.setDate(nRev.getDate() + 1);
-          nRev.setHours(0, 0, 0, 0); // ⏰ Kal subah se available
+          nRev.setHours(0, 0, 0, 0);
           nRevIso = nRev.toISOString();
         }
 
-        updates.push(supabaseClient.from("student_question_stats").update({ 
+        updateRows.push({
+          id: ex.id,
+          student_roll: roll,
+          question_id: qId,
           subject: p.subject,
-          times_wrong: p.isCorrect ? ex.times_wrong : (ex.times_wrong || 0) + 1, 
-          times_correct: p.isCorrect ? (ex.times_correct || 0) + 1 : ex.times_correct, 
-          mastery_streak: nStreak, 
-          next_review_at: nRevIso, 
-          last_attempt_date: nowIso, 
-          question_data: p.question_data 
-        }).eq("id", ex.id));
+          times_wrong: p.isCorrect ? ex.times_wrong : (ex.times_wrong || 0) + 1,
+          times_correct: p.isCorrect ? (ex.times_correct || 0) + 1 : ex.times_correct,
+          mastery_streak: nStreak,
+          next_review_at: nRevIso,
+          last_attempt_date: nowIso,
+          question_data: p.question_data
+        });
 
-      } else {
+      } else if (!p.isCorrect) {
         // 🎯 2. ZERO-POLLUTION GUARD: Sahi sawal pehli baar me mistake bank me nahi ghusega
-        if (!p.isCorrect) {
-          let nRev = new Date();
-          nRev.setDate(nRev.getDate() + 1);
-          nRev.setHours(0, 0, 0, 0); // ⏰ Kal subah se due
+        let nRev = new Date();
+        nRev.setDate(nRev.getDate() + 1);
+        nRev.setHours(0, 0, 0, 0);
 
-          inserts.push({ 
-            student_roll: p.student_roll, 
-            subject: p.subject, 
-            question_id: qId, 
-            question_data: p.question_data, 
-            times_wrong: 1, 
-            times_correct: 0, 
-            mastery_streak: 0, 
-            next_review_at: nRev.toISOString(),
-            last_attempt_date: nowIso 
-          });
-        }
+        inserts.push({
+          student_roll: p.student_roll || roll,
+          subject: p.subject,
+          question_id: qId,
+          question_data: p.question_data,
+          times_wrong: 1,
+          times_correct: 0,
+          mastery_streak: 0,
+          next_review_at: nRev.toISOString(),
+          last_attempt_date: nowIso
+        });
       }
     }
 
-    if (inserts.length > 0) await supabaseClient.from("student_question_stats").insert(inserts);
-    if (updates.length > 0) await Promise.allSettled(updates);
-    
+    const writeOps = [];
+    if (inserts.length > 0) {
+      writeOps.push(supabaseClient.from("student_question_stats").insert(inserts));
+    }
+    if (updateRows.length > 0) {
+      writeOps.push(
+        supabaseClient
+          .from("student_question_stats")
+          .upsert(updateRows, { onConflict: "id" })
+          .then(async ({ error }) => {
+            if (!error) return;
+            await Promise.allSettled(
+              updateRows.map(({ id, ...fields }) =>
+                supabaseClient.from("student_question_stats").update(fields).eq("id", id)
+              )
+            );
+          })
+      );
+    }
+    if (writeOps.length > 0) await Promise.allSettled(writeOps);
+
     cachedBoosterPool = null;
     lastBoosterFetchTime = 0;
     await fetchWeakQuestions();
-  } catch (e) { 
-    console.error("Mistake Bank Sync Error:", e); 
+  } catch (e) {
+    console.error("Mistake Bank Sync Error:", e);
   }
 }
 
@@ -8220,7 +8369,10 @@ async function fetchTestQuestionsPayload(testId) {
   return { testInfo: tInfo, subject: testSubject, topic: testTopic, sectionName: sections[0].section_name || "General", questions };
 }
 
+let _examLaunchSeq = 0;
+
 window.launchAssessment = async function(testId) {
+  const launchSeq = ++_examLaunchSeq;
   recordSetHistory(testId, "exam");
   isExamFinished = false;
   switchView("viewExam", true);
@@ -8231,6 +8383,7 @@ window.launchAssessment = async function(testId) {
 
   try {
     const payload = await fetchTestQuestionsPayload(testId);
+    if (launchSeq !== _examLaunchSeq || document.getElementById("viewExam")?.style.display !== "flex") return;
     mountExamSession({
       id: payload.testInfo.id,
       title: payload.testInfo.title || "Assessment",
@@ -8239,6 +8392,7 @@ window.launchAssessment = async function(testId) {
       total_duration_minutes: payload.testInfo.total_duration_minutes || 15
     }, payload.questions, payload.sectionName);
   } catch (err) {
+    if (launchSeq !== _examLaunchSeq || document.getElementById("viewExam")?.style.display !== "flex") return;
     showAppNoticeModal("Assessment Error", "Cannot Launch Exam", err.message, "⚠️", "Back to Home", () => switchView("viewDashboard"));
   }
 };
@@ -10098,7 +10252,10 @@ if (document.readyState === "loading") {
   initPracticeScrollTracker();
 }
 
+let _practiceLaunchSeq = 0;
+
 window.launchPracticeMode = async function(testId, mode, focusQuestionId = null) {
+  const launchSeq = ++_practiceLaunchSeq;
   pendingVerifyQuestionId = focusQuestionId ? String(focusQuestionId) : null;
   recordSetHistory(testId, mode);
   // 🚀 Record active context for one-way exam switcher routing
@@ -10141,6 +10298,7 @@ window.launchPracticeMode = async function(testId, mode, focusQuestionId = null)
       fetchTestQuestionsPayload(testId),
       fetchLatestWeakSnapshot(testId)
     ]);
+    if (launchSeq !== _practiceLaunchSeq || document.getElementById("viewPractice")?.style.display !== "flex") return;
     practiceQuestions = payload.questions;
     activeReadWeakSnapshot = weakSnap;
     const setTitle = payload.testInfo.title || "Practice Set";
@@ -10155,6 +10313,7 @@ window.launchPracticeMode = async function(testId, mode, focusQuestionId = null)
     window.setPracticeMode(mode);
 
   } catch (err) {
+    if (launchSeq !== _practiceLaunchSeq || document.getElementById("viewPractice")?.style.display !== "flex") return;
     if (container) {
       container.innerHTML = `
         <div style="text-align:center; padding:60px 20px; color:var(--danger);">
@@ -10519,10 +10678,8 @@ window.toggleQuestionStar = async function(mode, idx, showBurst = false) {
     }
   }
 
-  // Keep Library Starred Vault / Topic Starred cards fresh in background
-  if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
-    renderTopicSets();
-  }
+  // Keep Library Starred Vault / Topic Starred cards fresh only when visible
+  refreshLibraryExplorerIfVisible();
 
   // 4. Background Supabase Persistence
   if (!currentCandidate?.roll_number) {
@@ -10572,7 +10729,7 @@ window.unstarMasteredQuestionsBatch = async function(questionIds, onAfterUpdate 
     });
   });
 
-  if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
+  refreshLibraryExplorerIfVisible();
   if (document.getElementById("viewDashboard")?.style.display === "flex") renderHomePlaylists();
   if (typeof onAfterUpdate === "function") onAfterUpdate();
 
@@ -10589,7 +10746,7 @@ window.unstarMasteredQuestionsBatch = async function(questionIds, onAfterUpdate 
         btn.title = "Unstar Question";
       });
     });
-    if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
+    refreshLibraryExplorerIfVisible();
     if (document.getElementById("viewDashboard")?.style.display === "flex") renderHomePlaylists();
     if (typeof onAfterUpdate === "function") onAfterUpdate();
     await supabaseClient.from("starred_questions").upsert(backupRecords.map(r => ({ ...r, student_roll: roll })), { onConflict: "student_roll,question_id" });
@@ -11286,36 +11443,6 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     });
   }
 
-  // 📱 MOBILE DOUBLE-TAP TO STAR (Read, Quiz & Exam Solutions)
-  if ((isRead || isQuiz || isReview) && window.innerWidth <= 768) {
-    let lastTapTime = 0;
-    let lastTapX = 0;
-    let lastTapY = 0;
-
-    card.addEventListener("touchend", (e) => {
-      if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
-      if (e.target.closest("button, .sol-personal-note")) return;
-      const isQuizUnanswered = isQuiz && stateObj.answers?.[idx] === undefined && !stateObj.isFinished;
-      if (isQuizUnanswered && e.target.closest(`#${mode}Opts_${idx}`)) return;
-
-      const touch = e.changedTouches[0];
-      const now = Date.now();
-      const dt = now - lastTapTime;
-      const dx = Math.abs(touch.clientX - lastTapX);
-      const dy = Math.abs(touch.clientY - lastTapY);
-
-      if (dt > 0 && dt < 320 && dx < 28 && dy < 28) {
-        lastTapTime = 0;
-        if (e.cancelable) e.preventDefault();
-        window.toggleQuestionStar(mode, idx, true);
-      } else {
-        lastTapTime = now;
-        lastTapX = touch.clientX;
-        lastTapY = touch.clientY;
-      }
-    }, { passive: false });
-  }
-
   return card;
 }
 
@@ -11416,7 +11543,7 @@ function hydrateLocalNotesFromCache(roll) {
   userNotesRecordsMap = new Map();
   userQuestionNotesMap = new Map();
 
-  if (Array.isArray(richArr) && richArr.length > 0) {
+  if (Array.isArray(richArr)) {
     richArr.forEach(item => {
       const rec = normalizeNoteRecord(item);
       if (rec.question_id && rec.note_text) {
@@ -11448,8 +11575,8 @@ function getQuestionNote(qId) {
 function persistQuestionNotesCache() {
   if (!currentCandidate?.roll_number) return;
   const roll = currentCandidate.roll_number;
-  appStorage.setJSON("cache_question_notes_" + roll, Object.fromEntries(userQuestionNotesMap));
   appStorage.setJSON("cache_question_notes_rich_" + roll, Array.from(userNotesRecordsMap.values()));
+  appStorage.remove("cache_question_notes_" + roll);
   const hubBadge = document.getElementById("hubMyNotesCount");
   if (hubBadge) {
     hubBadge.innerText = String(userNotesRecordsMap.size);
@@ -11581,10 +11708,13 @@ async function fetchUserQuestionNotes() {
 }
 
 function refreshVisibleNotesSurfaces() {
-  if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
+  if (isLibraryExplorerVisible()) {
+    libraryExplorerDirty = false;
     if (!(activeLibTopicKey === "__notes__" && syncSubjectNotesStageInPlace(activeSubject))) {
       renderTopicSets();
     }
+  } else if (activeSubject) {
+    libraryExplorerDirty = true;
   }
   if (document.getElementById("viewNotes")?.style.display === "flex") {
     renderMyNotesWorkspace(true);
@@ -12768,7 +12898,7 @@ const noteVoiceEngine = {
     const nextPos = before.length + clipped.length;
     try { ta.setSelectionRange(nextPos, nextPos); } catch (e) {}
     if (counter) counter.innerText = `${ta.value.length} / ${this.maxLen}`;
-    if (typeof syncNoteEditorSaveState === "function") syncNoteEditorSaveState();
+    ta.dispatchEvent(new Event("input"));
   },
 
   syncUI(statusText = "") {
@@ -13035,7 +13165,7 @@ function renderUnifiedNoteEditorSheet(config) {
     </div>
     <div class="note-sheet-body">
       ${contextSectionHtml}
-      <div class="note-unified-canvas">
+      <div id="noteUnifiedCanvas" class="note-unified-canvas">
         <input type="text" id="inputQuestionNoteTitle" class="note-canvas-title" maxlength="90" placeholder="${isStandalone ? "Title (e.g. Article 356, Subject-Verb Rule)..." : "Title (optional shortcut heading)..."}" value="${escapeHtmlText(existingTitle)}" />
         <div class="note-canvas-divider"></div>
         <textarea id="inputQuestionNoteText" class="note-textarea" maxlength="${MAX_LEN}" placeholder="Write or tap Speak to dictate your rule, formula, mnemonic, or trap...">${escapeHtmlText(existingText)}</textarea>
@@ -13327,9 +13457,7 @@ async function fetchUserStarredQuestions() {
       userStarredQuestions = data;
       userStarredQuestionIdSet = new Set(data.map(s => String(s.question_id)));
       appStorage.setJSON("cache_starred_questions_" + roll, userStarredQuestions);
-      if (activeSubject && document.getElementById("setsExplorerStage")?.style.display === "block") {
-        renderTopicSets();
-      }
+      refreshLibraryExplorerIfVisible();
     }
   } catch (err) {
     console.warn("Starred questions sync skipped:", err.message);
