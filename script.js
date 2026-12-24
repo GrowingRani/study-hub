@@ -726,7 +726,65 @@ let activePracticeMode = "read"; // 🚀 Formally declared active practice mode 
 let currentPracticeContext = null; // { type: 'test', id: 12 } ya { type: 'booster' } ya { type: 'mistake_bank' }
 let localQuizState = { answers: {}, isFinished: false, filter: "all" };
 let localReadState = { filter: "all" };
+const lastAttemptWeakCache = new Map();
+let activeReadWeakSnapshot = null;
 
+function normalizeWeakSnapshot(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const wArr = Array.isArray(raw.w) ? raw.w.map(String).filter(Boolean) : [];
+  const sArr = Array.isArray(raw.s) ? raw.s.map(String).filter(Boolean) : [];
+  if (!wArr.length && !sArr.length) return null;
+  return { wrongSet: new Set(wArr), skippedSet: new Set(sArr) };
+}
+
+function getActiveReadWeakSnapshot() {
+  if (currentPracticeContext?.type !== "test" || !(Number(currentPracticeContext.id) > 0)) return null;
+  return activeReadWeakSnapshot;
+}
+
+function getReadLastWeakStatus(qId) {
+  const snap = getActiveReadWeakSnapshot();
+  if (!snap || !qId) return null;
+  const idStr = String(qId);
+  if (snap.wrongSet.has(idStr)) return "wrong";
+  if (snap.skippedSet.has(idStr)) return "skipped";
+  return null;
+}
+
+function getActiveReadFilterTabs() {
+  const hasWeak = (practiceQuestions || []).some(q => Boolean(getReadLastWeakStatus(q.id)));
+  return hasWeak ? ["all", "starred", "last_weak"] : ["all", "starred"];
+}
+
+async function fetchLatestWeakSnapshot(testId) {
+  const numId = Number(testId);
+  if (!(numId > 0) || !currentCandidate?.roll_number) return null;
+  const tidStr = String(numId);
+
+  if (lastAttemptWeakCache.has(tidStr)) return lastAttemptWeakCache.get(tidStr);
+  if (_lastAttemptFetchTime > 0 && !(attemptsByTestMap.get(tidStr)?.length)) {
+    lastAttemptWeakCache.set(tidStr, null);
+    return null;
+  }
+
+  try {
+    const { data, error } = await supabaseClient
+      .from("test_attempts")
+      .select("weak_snapshot")
+      .eq("student_roll", currentCandidate.roll_number)
+      .eq("test_id", numId)
+      .order("attempt_date", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) return null;
+    const normalized = normalizeWeakSnapshot(data?.weak_snapshot);
+    lastAttemptWeakCache.set(tidStr, normalized);
+    return normalized;
+  } catch (e) {
+    return null;
+  }
+}
 // 🗂️ STATE FOR 3D SPATIAL LEITNER FLASHCARDS
 let flashcardDeck = [];
 let flashcardOriginalCount = 0;
@@ -1623,7 +1681,7 @@ function getSwipeFilterContext(view) {
     if (activePracticeMode === "read") {
       return {
         scope: "read",
-        tabs: ["all", "starred"],
+        tabs: getActiveReadFilterTabs(),
         currentTab: localReadState.filter,
         scrollEl,
         slideEl: scrollEl,
@@ -2290,6 +2348,8 @@ function setupAppEvents() {
   document.getElementById("btnLogoutDrawer")?.addEventListener("click", async () => {
     await supabaseClient.auth.signOut(); 
     currentCandidate = null; 
+    lastAttemptWeakCache.clear();
+    activeReadWeakSnapshot = null;
     sessionStorage.removeItem("recovery_mode"); 
     switchView("viewLogin"); 
     document.getElementById("tabSignIn")?.click();
@@ -3688,6 +3748,7 @@ async function syncAttemptHistory(forceRefresh = false) {
       if (!error && Array.isArray(hist)) {
         userAttemptHistory = hist;
         _lastAttemptFetchTime = Date.now();
+        lastAttemptWeakCache.clear();
         appStorage.setJSON("cache_attempt_history_" + roll, userAttemptHistory);
         rebuildDataIndexes();
       }
@@ -8409,12 +8470,15 @@ function renderScorecard() {
   isExamFinished = true;
   let correct = 0, incorrect = 0, unattempted = 0, statsPayload = [];
   const starredCorrectIds = [];
+  const wrongQuestionIds = [];
+  const skippedQuestionIds = [];
   testQuestions.forEach((q, idx) => {
     const uAns = userResponses[idx]?.selected, st = userResponses[idx]?.status;
     const qSubj = q.subject || activeTest?.subject || activeSubject || "General Studies";
 
     if (!uAns) { 
       unattempted++; 
+      if (q.id) skippedQuestionIds.push(String(q.id));
       // ⏭️ Skipped सवालों को Mistake Bank में नहीं भेजेंगे (Zero Flood & Streak Safe)
     } else if (isOptionMatching(uAns, q.correctAnswer)) { 
       correct++; 
@@ -8422,9 +8486,14 @@ function renderScorecard() {
       statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: st !== 4 }); 
     } else { 
       incorrect++; 
+      if (q.id) wrongQuestionIds.push(String(q.id));
       statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: false }); 
     }
   });
+  const weakSnapshot = activeTest.id > 0 ? { w: wrongQuestionIds, s: skippedQuestionIds } : null;
+  if (activeTest.id > 0) {
+    lastAttemptWeakCache.set(String(activeTest.id), normalizeWeakSnapshot(weakSnapshot));
+  }
   window._pendingExamMasteredStarIds = Array.from(new Set(starredCorrectIds));
 
   const isSprintSession = Boolean(activeTest?.sprintSeconds > 0);
@@ -8543,16 +8612,22 @@ function renderScorecard() {
 
   _activeScoreSyncPromise = (async () => {
     try {
-      // 🚀 FIX: attempt_date explicitly passed to Supabase
-      const { error: insErr } = await supabaseClient.from("test_attempts").insert({
+      // 🚀 FIX: attempt_date + weak_snapshot passed to Supabase (with column-missing fallback)
+      const attemptInsertPayload = {
         student_roll: currentCandidate.roll_number, 
         test_id: activeTest.id, 
         score, 
         total_correct: correct, 
         total_incorrect: incorrect, 
         time_spent_seconds: tSecs,
-        attempt_date: nowIso 
-      });
+        attempt_date: nowIso,
+        ...(activeTest.id > 0 ? { weak_snapshot: weakSnapshot } : {})
+      };
+      let { error: insErr } = await supabaseClient.from("test_attempts").insert(attemptInsertPayload);
+      if (insErr && /weak_snapshot|column .* does not exist/i.test(insErr.message || "")) {
+        delete attemptInsertPayload.weak_snapshot;
+        ({ error: insErr } = await supabaseClient.from("test_attempts").insert(attemptInsertPayload));
+      }
       if (insErr) throw insErr;
 
       const sMsg = document.getElementById("syncStatusMsg"); 
@@ -10060,10 +10135,14 @@ window.launchPracticeMode = async function(testId, mode, focusQuestionId = null)
     `;
   }
 
+  activeReadWeakSnapshot = null;
   try {
-    const payload = await fetchTestQuestionsPayload(testId);
+    const [payload, weakSnap] = await Promise.all([
+      fetchTestQuestionsPayload(testId),
+      fetchLatestWeakSnapshot(testId)
+    ]);
     practiceQuestions = payload.questions;
-
+    activeReadWeakSnapshot = weakSnap;
     const setTitle = payload.testInfo.title || "Practice Set";
     if (tEl) {
       tEl.innerText = setTitle;
@@ -10097,6 +10176,10 @@ function renderReadUI() {
 
   const totalQ = practiceQuestions.length;
   const stCount = practiceQuestions.filter(q => isQuestionStarred(q.id)).length;
+  const weakCount = practiceQuestions.filter(q => Boolean(getReadLastWeakStatus(q.id))).length;
+  if (localReadState.filter === "last_weak" && weakCount === 0) {
+    localReadState.filter = "all";
+  }
 
   // 🚀 FIXED SUB-HEADER DOCK (Sirf tabhi dikhega jab .show-dock class lagegi)
   let filterToolbar = document.getElementById("readFixedFilterBar");
@@ -10117,12 +10200,19 @@ function renderReadUI() {
       <span>Starred</span>
       <span class="filter-badge" id="readStarredBadge">${stCount}</span>
     </button>
+    ${weakCount > 0 ? `
+      <button type="button" class="read-filter-btn btn-last-weak ${localReadState.filter === 'last_weak' ? 'active' : ''}" onclick="filterReadMode('last_weak')" title="Wrong & Skipped questions from your last exam attempt">
+        <span>Last Weak</span>
+        <span class="filter-badge" id="readWeakBadge">${weakCount}</span>
+      </button>
+    ` : ""}
   `;
 
   let renderedCount = 0;
   const frag = document.createDocumentFragment();
   practiceQuestions.forEach((q, idx) => {
     if (localReadState.filter === 'starred' && !isQuestionStarred(q.id)) return;
+    if (localReadState.filter === 'last_weak' && !getReadLastWeakStatus(q.id)) return;
     renderedCount++;
     frag.appendChild(buildQuestionCardDOM(q, idx, 'read', localReadState));
   });
@@ -10156,11 +10246,12 @@ function renderReadUI() {
 
 
 window.filterReadMode = function(t) {
-  const tabs = ["all", "starred"];
+  const tabs = getActiveReadFilterTabs();
   const delta = tabs.indexOf(t) - tabs.indexOf(localReadState.filter);
   localReadState.filter = t;
   renderReadUI();
   animateFilterCardsSlide(document.getElementById("practiceContainer"), delta);
+  centerFilterChipHorizontally(document.querySelector("#readFixedFilterBar .read-filter-btn.active"));
 };
 
 
@@ -11029,6 +11120,13 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
       showExp = true;
     } else {
       badgeHtml = `<span id="quizBadge_${idx}" class="sol-status-badge" style="display:none;"></span>`;
+    }
+  } else if (isRead && stateObj?.filter === "last_weak") {
+    const lastStatus = getReadLastWeakStatus(q.id);
+    if (lastStatus === "wrong") {
+      badgeHtml = `<span class="sol-status-badge sol-status-incorrect" title="Wrong in your last exam attempt">Wrong</span>`;
+    } else if (lastStatus === "skipped") {
+      badgeHtml = `<span class="sol-status-badge sol-status-unattempted" title="Skipped in your last exam attempt">Skipped</span>`;
     }
   }
 
