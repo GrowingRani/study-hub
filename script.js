@@ -3579,7 +3579,7 @@ function renderRecentHistoryShelf() {
     const modeKey = item.mode || "read";
     const resumeLabel = modeLabels[modeKey] || "▶ Resume";
     const scoreText = meta.isAtt
-      ? `<span>★ ${Number.isInteger(meta.bestScore) ? meta.bestScore : meta.bestScore.toFixed(1)}/${meta.maxMarks}</span><span class="set-att-pill" title="${meta.attempts.length} ${meta.attempts.length === 1 ? "Attempt" : "Attempts"}">${meta.attempts.length}×</span>`
+      ? `<span>★ ${Number.isInteger(meta.bestScore) ? meta.bestScore : meta.bestScore.toFixed(1)}/${meta.maxMarks}</span><span class="set-att-pill" title="${meta.attempts.length} ${meta.attempts.length === 1 ? "Attempt" : "Attempts"}">${meta.attempts.length} att</span>`
       : `${meta.qCount} Qs`;
     return `
       <div class="history-mini-card mode-${modeKey}" onclick="openMissionBriefingModal(${item.test_id})" title="Tap for options or click Resume">
@@ -10566,15 +10566,19 @@ function buildPracticeSubsetBannerHtml(extraClass = "") {
   const meta = getPracticeSubsetFilterMeta(activePracticeSubset.filter);
   const subsetCount = practiceQuestions.length;
   const totalCount = activePracticeSubset.totalCount || practiceFullQuestions.length || subsetCount;
+  const returnLabel = activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read";
+  const backArrowSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>`;
   return `
     <div class="practice-subset-banner ${meta.tone} ${extraClass}">
       <div class="subset-banner-left">
         <span class="subset-banner-icon">${meta.icon}</span>
-        <span class="subset-banner-label">${meta.label} Drill <strong>(${subsetCount}/${totalCount})</strong></span>
+        <span class="subset-banner-label">${meta.label}</span>
+        <span class="subset-banner-count">${subsetCount}/${totalCount}</span>
       </div>
       <div class="subset-banner-actions">
-        <button type="button" class="btn-subset-exit" onclick="exitPracticeSubsetDrill('read')" title="Return to ${activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read Mode"} (${meta.label})">← ${activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read"}</button>
-        <button type="button" class="btn-subset-exit is-full" onclick="exitPracticeSubsetDrill(activePracticeMode)" title="Switch to all ${totalCount} questions">Full (${totalCount})</button>
+        <button type="button" class="btn-subset-exit is-back" onclick="exitPracticeSubsetDrill('read')" title="Return to ${returnLabel} (${meta.label})">${backArrowSvg}<span>${returnLabel}</span></button>
+        <span class="subset-banner-sep" aria-hidden="true"></span>
+        <button type="button" class="btn-subset-exit is-full" onclick="exitPracticeSubsetDrill(activePracticeMode)" title="Switch to all ${totalCount} questions">All ${totalCount}</button>
       </div>
     </div>
   `;
@@ -11815,11 +11819,71 @@ function syncModeSwitcherSheetUI() {
 
   if (scopeBar) {
     if (ctx.hasSubset) {
-      scopeBar.innerHTML = `
-        <button type="button" class="btn-scope-opt ${ctx.tone} ${modeSwitcherScope === "subset" ? "active" : ""}" onclick="setModeSwitcherScope('subset')">${ctx.icon}<span>${ctx.label} (${ctx.subsetCount})</span></button>
-        <button type="button" class="btn-scope-opt ${modeSwitcherScope === "full" ? "active" : ""}" onclick="setModeSwitcherScope('full')"><span>Full Set (${ctx.totalCount})</span></button>
-      `;
-      scopeBar.style.display = "grid";
+      const fullSetIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`;
+
+      if (!scopeBar.querySelector(".mode-switcher-scope-track")) {
+        scopeBar.innerHTML = `
+          <div class="mode-switcher-scope-track" role="group" aria-label="Question Scope">
+            <span class="scope-sliding-thumb" aria-hidden="true"></span>
+            <button type="button" id="btnScopeSubset" class="btn-scope-opt" onclick="setModeSwitcherScope('subset')">
+              <span class="scope-opt-icon"></span>
+              <span class="scope-opt-label"></span>
+              <span class="scope-opt-count"></span>
+            </button>
+            <button type="button" id="btnScopeFull" class="btn-scope-opt" onclick="setModeSwitcherScope('full')">
+              <span class="scope-opt-icon">${fullSetIconSvg}</span>
+              <span class="scope-opt-label">Full Set</span>
+              <span class="scope-opt-count"></span>
+            </button>
+          </div>
+          <div class="scope-micro-hint" id="modeSwitcherScopeHint">
+            <span class="scope-hint-dot" aria-hidden="true"></span>
+            <span class="scope-hint-text"></span>
+          </div>
+        `;
+      }
+
+      const track = scopeBar.querySelector(".mode-switcher-scope-track");
+      const subBtn = scopeBar.querySelector("#btnScopeSubset");
+      const fullBtn = scopeBar.querySelector("#btnScopeFull");
+      const hintEl = scopeBar.querySelector("#modeSwitcherScopeHint");
+      const isSubsetSelected = modeSwitcherScope === "subset";
+
+      if (track) {
+        track.setAttribute("data-active", isSubsetSelected ? "subset" : "full");
+        track.setAttribute("data-tone", ctx.tone || "");
+      }
+
+      if (subBtn) {
+        subBtn.className = `btn-scope-opt ${ctx.tone || ""} ${isSubsetSelected ? "active" : ""}`.trim();
+        subBtn.setAttribute("aria-pressed", String(isSubsetSelected));
+        const iconSlot = subBtn.querySelector(".scope-opt-icon");
+        const labelSlot = subBtn.querySelector(".scope-opt-label");
+        const countSlot = subBtn.querySelector(".scope-opt-count");
+        if (iconSlot) iconSlot.innerHTML = ctx.icon || "";
+        if (labelSlot) labelSlot.textContent = ctx.label;
+        if (countSlot) countSlot.textContent = String(ctx.subsetCount);
+      }
+
+      if (fullBtn) {
+        fullBtn.className = `btn-scope-opt is-full-opt ${!isSubsetSelected ? "active" : ""}`.trim();
+        fullBtn.setAttribute("aria-pressed", String(!isSubsetSelected));
+        const countSlot = fullBtn.querySelector(".scope-opt-count");
+        if (countSlot) countSlot.textContent = String(ctx.totalCount);
+      }
+
+      if (hintEl) {
+        hintEl.setAttribute("data-scope", isSubsetSelected ? "subset" : "full");
+        hintEl.setAttribute("data-tone", ctx.tone || "");
+        const hintText = hintEl.querySelector(".scope-hint-text");
+        if (hintText) {
+          hintText.textContent = isSubsetSelected
+            ? `DRILLING ${ctx.subsetCount} ${ctx.label.toUpperCase()}${!ctx.isSingleVerify ? " • EXAM LOCKED" : ""}`
+            : `ALL ${ctx.totalCount} QUESTIONS${!ctx.isSingleVerify ? " • EXAM UNLOCKED" : ""}`;
+        }
+      }
+
+      scopeBar.style.display = "flex";
     } else {
       scopeBar.style.display = "none";
     }
