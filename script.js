@@ -98,6 +98,24 @@ import {
   closePracticeModeSwitcher,
   buildQuestionCardDOM
 } from "./js/practice.js";
+import {
+  openMissionBriefingModal,
+  closeMissionBriefingModal
+} from "./js/briefing.js";
+import {
+  sortStageSetEntries,
+  orderStageItems,
+  syncStageFilterControlsUI,
+  closeStageSortSheet,
+  toggleStageSearchByScope,
+  clearDeskStageSearchByScope,
+  filterStageSetsByScope,
+  buildStageTopBarHtml,
+  buildStageFilterBarHtml,
+  buildCatalogSetCardHtml,
+  closeThreeDotsMenu
+} from "./js/stage-ui.js";
+
 
 
 let currentCandidate = null, catalogData = [], activeSubject = null, userAttemptHistory = [], userWeakQuestions = [], currentLang = "en";
@@ -106,7 +124,7 @@ let userPlaylists = [], userPlaylistItems = [], dailyPerf = { total_questions_at
 function getSystemPlaylist(name) {
   return (userPlaylists || []).find(p => p.playlist_name === name);
 }
-let selectedTestForPlaylist = null, currentThreeDotsTestId = null, activePlaylistMenuTarget = null, pendingDeleteTarget = null, activeSubjectMenuTarget = null;
+let selectedTestForPlaylist = null, activePlaylistMenuTarget = null, pendingDeleteTarget = null, activeSubjectMenuTarget = null;
 let librarySelectionMode = false, targetPlaylistForSelection = null;
 let activeTest = null, testQuestions = [], practiceQuestions = [], currentIndex = 0, userResponses = {}, isExamFinished = false;
 let alertEngineStarted = false;
@@ -131,7 +149,6 @@ let libStageFilter = "all";
 let libStageSort = "default";
 let libTopicSearchQuery = "";
 let isLibTopicSearchOpen = false;
-let activeSortSheetScope = "dashboard";
 let pendingVerifyQuestionId = null;
 let userStarredQuestions = [];
 let userStarredQuestionIdSet = new Set();
@@ -423,13 +440,10 @@ window.jumpToPinnedSubtopic = function(subName, topicName) {
   }
 };
 
-// 🚀 PRE-FLIGHT MISSION BRIEFING & SHUFFLE STATE (DEFAULT: OFF)
-let activeBriefingTestId = null;
-let activeBriefingScope = "all"; // "all" | "last_weak" | "starred"
-let activeBriefingScopeMeta = null;
-let _briefingScopeFetchSeq = 0;
+// 🚀 CHUNK & SHUFFLE STATE (DEFAULT: OFF)
 let activeMistakeChunkIndex = 0;
 let isShuffleEnabled = false;
+
 
 // 🚀 IN-MEMORY CACHE & O(1) INDEXES (PREVENTS DUPLICATE RPC & LINEAR SCANS)
 let cachedBoosterPool = null;
@@ -1028,6 +1042,18 @@ window.addEventListener("DOMContentLoaded", () => {
     libraryExplorerDirty: { get: () => libraryExplorerDirty, set: (v) => { libraryExplorerDirty = v; }, enumerable: true, configurable: true },
     isMobilePlaylistStageOpen: { get: () => isMobilePlaylistStageOpen, set: (v) => { isMobilePlaylistStageOpen = v; }, enumerable: true, configurable: true },
     activeDashboardPlaylistId: { get: () => activeDashboardPlaylistId, set: (v) => { activeDashboardPlaylistId = v; }, enumerable: true, configurable: true },
+    ytStageSort: { get: () => ytStageSort, set: (v) => { ytStageSort = v; }, enumerable: true, configurable: true },
+    libStageSort: { get: () => libStageSort, set: (v) => { libStageSort = v; }, enumerable: true, configurable: true },
+    ytStageSearchQuery: { get: () => ytStageSearchQuery, set: (v) => { ytStageSearchQuery = v; }, enumerable: true, configurable: true },
+    isYtStageSearchOpen: { get: () => isYtStageSearchOpen, set: (v) => { isYtStageSearchOpen = v; }, enumerable: true, configurable: true },
+    libTopicSearchQuery: { get: () => libTopicSearchQuery, set: (v) => { libTopicSearchQuery = v; }, enumerable: true, configurable: true },
+    isLibTopicSearchOpen: { get: () => isLibTopicSearchOpen, set: (v) => { isLibTopicSearchOpen = v; }, enumerable: true, configurable: true },
+    isTodayCompletedCollapsed: { get: () => isTodayCompletedCollapsed, set: (v) => { isTodayCompletedCollapsed = v; }, enumerable: true, configurable: true },
+    targetPlaylistForSelection: { get: () => targetPlaylistForSelection, set: (v) => { targetPlaylistForSelection = v; }, enumerable: true, configurable: true },
+    userPlaylistItems: { get: () => userPlaylistItems, set: (v) => { userPlaylistItems = v; }, enumerable: true, configurable: true },
+    activeMistakeChunkIndex: { get: () => activeMistakeChunkIndex, set: (v) => { activeMistakeChunkIndex = v; }, enumerable: true, configurable: true },
+    activeStarredChunkIndex: { get: () => activeStarredChunkIndex, set: (v) => { activeStarredChunkIndex = v; }, enumerable: true, configurable: true },
+    activeStarredTopicFilter: { get: () => activeStarredTopicFilter, set: (v) => { activeStarredTopicFilter = v; }, enumerable: true, configurable: true },
     localQuizState: { get: () => localQuizState, set: (v) => { localQuizState = v; }, enumerable: true, configurable: true },
     catalogData: { get: () => catalogData, set: (v) => { catalogData = v; }, enumerable: true, configurable: true },
     catalogMap: { get: () => catalogMap, set: (v) => { catalogMap = v; }, enumerable: true, configurable: true },
@@ -1077,9 +1103,18 @@ window.addEventListener("DOMContentLoaded", () => {
     isLibraryExplorerVisible,
     refreshLibraryExplorerIfVisible,
     renderTopicSets,
-    closeThreeDotsMenu: () => window.closeThreeDotsMenu(),
+    closeThreeDotsMenu,
     closePlaylistActionMenu: () => window.closePlaylistActionMenu(),
     closeSubjectActionMenu: () => window.closeSubjectActionMenu(),
+    compileMasteryBoosterPool,
+    getSubjectMistakeTelemetry,
+    getStarredTelemetry,
+    isSetAttemptedToday,
+    getSystemPlaylist,
+    updateLibStageInPlace,
+    updateDashboardStageInPlace,
+    openPlaylistBottomSheet: (...args) => window.openPlaylistBottomSheet(...args),
+    executeSwipeRemove: (...args) => window.executeSwipeRemove(...args),
     openAnchoredPopupMenu,
     closeAnchoredPopupMenu,
     closeAllOverlaysAndPopups,
@@ -2648,593 +2683,6 @@ window.confirmDeletePlaylist = async function() {
 };
 
 // ==========================================================================
-// 7. PRE-FLIGHT MISSION BRIEFING CONTROLLER (SUNDAY CRUCIBLE & SPEEDBUMP INTEGRATED)
-// ==========================================================================
-
-window.toggleBriefingAttemptHistory = function(forceState) {
-  const sheet = document.querySelector("#missionBriefingModal .mission-briefing-sheet");
-  const wrap = document.getElementById("briefingAttemptHistoryWrap");
-  const btn = document.getElementById("btnToggleBriefingHistory");
-  if (!sheet || !wrap) return;
-  const isOpen = typeof forceState === "boolean"
-    ? sheet.classList.toggle("is-history-open", forceState)
-    : sheet.classList.toggle("is-history-open");
-  if (btn) {
-    btn.classList.toggle("is-active", isOpen);
-    btn.setAttribute("aria-expanded", String(isOpen));
-  }
-  wrap.setAttribute("aria-hidden", String(!isOpen));
-};
-
-function renderBriefingAttemptHistory(attempts, maxMarks = 20) {
-  const sheet = document.querySelector("#missionBriefingModal .mission-briefing-sheet");
-  const wrap = document.getElementById("briefingAttemptHistoryWrap");
-  const listEl = document.getElementById("briefingAttemptHistoryList");
-  const summaryEl = document.getElementById("briefingHistorySummaryLabel");
-  const deltaBadgeEl = document.getElementById("briefingHistoryDeltaBadge");
-  const btn = document.getElementById("btnToggleBriefingHistory");
-  const countEl = document.getElementById("briefingHistoryBtnCount");
-  if (!wrap || !listEl) return;
-
-  sheet?.classList.remove("is-history-open");
-  wrap.setAttribute("aria-hidden", "true");
-  if (btn) {
-    btn.classList.remove("is-active");
-    btn.setAttribute("aria-expanded", "false");
-  }
-
-  if (!Array.isArray(attempts) || attempts.length < 2) {
-    if (btn) btn.style.display = "none";
-    listEl.innerHTML = "";
-    return;
-  }
-
-  const sortedDesc = [...attempts].sort((a, b) => new Date(b.attempt_date || 0) - new Date(a.attempt_date || 0));
-  const recent = sortedDesc.slice(0, 8);
-  const todayStr = getLocalDateString();
-  const fmtNum = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-
-  const bestAttempt = sortedDesc.reduce((best, curr) => {
-    if (!best) return curr;
-    const bSc = parseFloat(best.score) || 0;
-    const cSc = parseFloat(curr.score) || 0;
-    if (Math.abs(cSc - bSc) >= 0.01) return cSc > bSc ? curr : best;
-    const bTime = Number(best.time_spent_seconds) || Infinity;
-    const cTime = Number(curr.time_spent_seconds) || Infinity;
-    return cTime < bTime ? curr : best;
-  }, null);
-
-  listEl.innerHTML = recent.map((att, idx) => {
-    const attemptNum = sortedDesc.length - idx;
-    const sc = parseFloat(att.score) || 0;
-    const c = Number(att.total_correct) || 0;
-    const ic = Number(att.total_incorrect) || 0;
-    const attemptedQ = c + ic;
-    const acc = attemptedQ > 0 ? Math.round((c / attemptedQ) * 100) : 0;
-
-    const secs = Math.max(0, Number(att.time_spent_seconds) || 0);
-    const timeStr = secs > 0 ? `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s` : "--";
-
-    const dStr = getAttemptLocalDate(att.attempt_date);
-    const dateLabel = dStr === todayStr
-      ? "Today"
-      : (att.attempt_date ? new Date(att.attempt_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "--");
-
-    const prevAtt = sortedDesc[idx + 1];
-    let deltaHtml = `<span class="bh-delta flat">First</span>`;
-    if (prevAtt) {
-      const diff = Math.round((sc - (parseFloat(prevAtt.score) || 0)) * 100) / 100;
-      if (diff > 0) deltaHtml = `<span class="bh-delta up">+${fmtNum(diff)}</span>`;
-      else if (diff < 0) deltaHtml = `<span class="bh-delta down">${fmtNum(diff)}</span>`;
-      else deltaHtml = `<span class="bh-delta flat">0.0</span>`;
-    }
-
-    const isBest = att === bestAttempt;
-    return `
-      <div class="briefing-history-row ${isBest ? "is-best-attempt" : ""}">
-        <span class="bh-left">
-          <span class="bh-att-num">#${attemptNum}</span>
-          <span>• ${dateLabel}</span>
-          ${isBest ? `<span class="bh-best-pill">BEST</span>` : ""}
-        </span>
-        <span class="bh-right">
-          <span class="bh-score">${fmtNum(sc)}/${maxMarks}</span>
-          <span>• ${acc}%</span>
-          <span>• ${timeStr}</span>
-          ${deltaHtml}
-        </span>
-      </div>
-    `;
-  }).join("");
-  listEl.scrollTop = 0;
-
-  const newestSc = parseFloat(recent[0].score) || 0;
-  const oldestShownSc = parseFloat(recent[recent.length - 1].score) || 0;
-  const netTrend = Math.round((newestSc - oldestShownSc) * 100) / 100;
-
-  if (summaryEl) {
-    summaryEl.innerText = sortedDesc.length > recent.length
-      ? `Last ${recent.length} of ${sortedDesc.length}`
-      : `${sortedDesc.length} Attempts`;
-  }
-  if (deltaBadgeEl) {
-    if (netTrend > 0) {
-      deltaBadgeEl.style.color = "var(--success-dark)";
-      deltaBadgeEl.innerText = `+${fmtNum(netTrend)} trend`;
-    } else if (netTrend < 0) {
-      deltaBadgeEl.style.color = "var(--danger-dark)";
-      deltaBadgeEl.innerText = `${fmtNum(netTrend)} trend`;
-    } else {
-      deltaBadgeEl.style.color = "var(--text-muted)";
-      deltaBadgeEl.innerText = "Steady";
-    }
-  }
-
-  if (countEl) countEl.innerText = String(sortedDesc.length);
-  if (btn) {
-    btn.style.display = "inline-flex";
-    btn.title = `Attempt History (${sortedDesc.length} attempts)`;
-  }
-}
-
-
-function getWeakSnapshotUniqueCount(snap) {
-  if (!snap) return 0;
-  return new Set([...snap.wrongSet, ...snap.skippedSet, ...snap.markedSet]).size;
-}
-
-function resetBriefingExamCardState(modal) {
-  const examCard = modal?.querySelector(".briefing-mode-card.mode-exam");
-  if (!examCard) return;
-  examCard.classList.remove("is-scope-locked");
-  examCard.style.opacity = "1";
-  examCard.style.pointerEvents = "auto";
-  examCard.removeAttribute("title");
-  const iconBox = examCard.querySelector(".mode-icon-exam");
-  if (iconBox) iconBox.innerHTML = getModeSvg("exam", 19);
-  const tag = examCard.querySelector(".briefing-mode-tag");
-  if (tag) tag.innerText = isSunday() ? "SUNDAY PROTOCOL" : "TCS SIMULATION";
-  const cta = examCard.querySelector(".btn-launch-mode");
-  if (cta) cta.innerText = "Launch Exam ➔";
-}
-
-function syncBriefingScopeUI() {
-  const bar = document.getElementById("briefingScopeBar");
-  const modal = document.getElementById("missionBriefingModal");
-  const meta = activeBriefingScopeMeta;
-  if (!bar || !modal || !meta || !meta.options?.length) {
-    if (bar) bar.style.display = "none";
-    return;
-  }
-
-  const activeIdx = Math.max(0, meta.options.findIndex(o => o.key === activeBriefingScope));
-  const activeOpt = meta.options[activeIdx] || meta.options[0];
-  activeBriefingScope = activeOpt.key;
-
-  const track = bar.querySelector(".mode-switcher-scope-track");
-  if (track) {
-    track.style.setProperty("--scope-cols", String(meta.options.length));
-    track.style.setProperty("--scope-idx", String(activeIdx));
-    track.setAttribute("data-active", activeOpt.key === "all" ? "full" : "subset");
-    track.setAttribute("data-tone", activeOpt.tone || "");
-  }
-
-  bar.querySelectorAll(".btn-scope-opt[data-bscope]").forEach(btn => {
-    const isAct = btn.getAttribute("data-bscope") === activeOpt.key;
-    btn.classList.toggle("active", isAct);
-    btn.setAttribute("aria-pressed", String(isAct));
-  });
-
-  const examCard = modal.querySelector(".briefing-mode-card.mode-exam");
-  if (examCard) {
-    const isLocked = activeOpt.key !== "all";
-    examCard.classList.toggle("is-scope-locked", isLocked);
-    const iconBox = examCard.querySelector(".mode-icon-exam");
-    if (iconBox) {
-      iconBox.innerHTML = isLocked
-        ? `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`
-        : getModeSvg("exam", 19);
-    }
-    const tagEl = examCard.querySelector(".briefing-mode-tag");
-    if (tagEl) {
-      tagEl.innerText = isLocked ? "FULL SET ONLY" : (isSunday() ? "SUNDAY PROTOCOL" : "TCS SIMULATION");
-    }
-    const ctaEl = examCard.querySelector(".btn-launch-mode");
-    if (ctaEl) {
-      ctaEl.innerText = isLocked ? "Full Set ↺" : "Launch Exam ➔";
-    }
-  }
-}
-
-function renderBriefingScopeBar(testId, totalCount, weakSnap = null) {
-  const bar = document.getElementById("briefingScopeBar");
-  if (!bar) return;
-
-  const weakCount = getWeakSnapshotUniqueCount(weakSnap);
-  const starredCount = (userStarredQuestions || []).filter(s => String(s.test_id) === String(testId)).length;
-
-  if (weakCount <= 0 && starredCount <= 0) {
-    activeBriefingScope = "all";
-    activeBriefingScopeMeta = null;
-    bar.style.display = "none";
-    bar.dataset.sig = "";
-    resetBriefingExamCardState(document.getElementById("missionBriefingModal"));
-    return;
-  }
-
-
-  const options = [
-    { key: "all", label: "Full", icon: DRILL_FILTER_SVGS.layers, count: totalCount, cls: "is-full-opt", tone: "" }
-  ];
-  if (weakCount > 0) {
-    options.push({ key: "last_weak", label: "Last Weak", icon: DRILL_FILTER_SVGS.target, count: weakCount, cls: "is-weak", tone: "is-weak" });
-  }
-  if (starredCount > 0) {
-    options.push({ key: "starred", label: "Starred", icon: DRILL_FILTER_SVGS.starred, count: starredCount, cls: "is-starred", tone: "is-starred" });
-  }
-
-  if (!options.some(o => o.key === activeBriefingScope)) activeBriefingScope = "all";
-  activeBriefingScopeMeta = { options };
-
-  const sig = options.map(o => `${o.key}:${o.count}`).join("|");
-  if (bar.dataset.sig !== sig) {
-    bar.dataset.sig = sig;
-    bar.innerHTML = `
-      <div class="mode-switcher-scope-track" role="group" aria-label="Question Scope">
-        <span class="scope-sliding-thumb" aria-hidden="true"></span>
-        ${options.map(opt => `
-          <button type="button" class="btn-scope-opt ${opt.cls}" data-bscope="${opt.key}" onclick="setBriefingScope('${opt.key}')">
-            <span class="scope-opt-icon">${opt.icon}</span>
-            <span class="scope-opt-label">${opt.label}</span>
-            <span class="scope-opt-count">${opt.count}</span>
-          </button>
-        `).join("")}
-      </div>
-    `;
-  }
-
-
-  bar.style.display = "flex";
-  syncBriefingScopeUI();
-}
-
-window.setBriefingScope = function(scopeKey) {
-  if (!activeBriefingScopeMeta?.options?.some(o => o.key === scopeKey)) return;
-  activeBriefingScope = scopeKey;
-  syncBriefingScopeUI();
-};
-
-window.openMissionBriefingModal = async function(testId, bypassSundayCheck = false, chunkIndex = 0, topicFilter = "all") {
-
-  if (testId === -3) {
-    activeMistakeChunkIndex = typeof chunkIndex === 'number' ? chunkIndex : 0;
-  } else if (testId === -4 || testId === -5 || testId === -7) {
-    activeStarredChunkIndex = typeof chunkIndex === 'number' ? chunkIndex : 0;
-    activeStarredTopicFilter = topicFilter || "all";
-  }
-  const oldChunkBar = document.getElementById("briefingChunkSelector");
-  if (oldChunkBar) oldChunkBar.remove();
-
-const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay() === 0);
-
-  // 👑 Sunday Soft Friction: अनअटेम्प्टेड रेगुलर सेट्स पर जेंटल स्पीडबम्प (रिवीजन प्राथमिकता के लिए)
-  if (isSun && testId > 0 && !bypassSundayCheck) {
-    const isAtt = userAttemptHistory.some(a => String(a.test_id) === String(testId));
-    if (!isAtt) {
-      return showAppNoticeModal(
-        "Revision Day Alert",
-        "Sunday Revision Protocol",
-        "Today is dedicated to Sunday Crucible Revision! Are you sure you want to tackle new territory before completing your weekly review?",
-        "👑",
-        "Back to Crucible",
-        () => switchView("viewDashboard"),
-        "Continue Anyway",
-        () => openMissionBriefingModal(testId, true)
-      );
-    }
-  }
-
-  const scopeSeq = ++_briefingScopeFetchSeq;
-  activeBriefingTestId = testId;
-  activeBriefingScope = "all";
-  activeBriefingScopeMeta = null;
-  const modal = document.getElementById("missionBriefingModal");
-  if (!modal) return;
-
-  const scopeBarEl = document.getElementById("briefingScopeBar");
-  if (scopeBarEl) { scopeBarEl.style.display = "none"; scopeBarEl.dataset.sig = ""; }
-  resetBriefingExamCardState(modal);
-
-  renderBriefingAttemptHistory(null);
-
-
-  const shufToggle = document.getElementById("toggleShuffleMode");
-  if (shufToggle) shufToggle.checked = isShuffleEnabled;
-  setSprintTimerSetting(getSelectedSprintSeconds());
-  const examTagEl = modal.querySelector(".briefing-mode-card.mode-exam .briefing-mode-tag");
-  if (examTagEl && testId !== -1) {
-    examTagEl.innerText = isSun ? "SUNDAY PROTOCOL" : "TCS SIMULATION";
-  }
-
-  // 🎯 Distinct Theme Toggler for Mistake Bank Modal
-  const sheet = modal.querySelector(".mission-briefing-sheet");
-  if (testId === -3) {
-    if (sheet) sheet.classList.add("theme-mistake-briefing");
-  } else {
-    if (sheet) sheet.classList.remove("theme-mistake-briefing");
-  }
-
-  if (testId === -1) {
-    // 🚀 TODAY'S PAYLOAD BOOSTER / SUNDAY CRUCIBLE EXAM
-    const todayStr = getLocalDateString();
-    const isBoosterAttempted = userAttemptHistory.some(a => Number(a.test_id) === -1 && getAttemptLocalDate(a.attempt_date) === todayStr);
-    const poolLimit = isSun ? 100 : 25;
-    const boosterQuestions = await compileMasteryBoosterPool(poolLimit);
-    const qCount = boosterQuestions.length;
-
-    if (qCount === 0) {
-      return showAppNoticeModal(
-        "Notice",
-        "No Pending Reviews",
-        isSun 
-          ? "You have zero pending reviews and mistakes from this week! Outstanding job." 
-          : "You have no pending mistakes or review questions right now. Attempt new sets from Library to fuel future booster reviews.",
-        "🛡️",
-        "Dismiss"
-      );
-    }
-
-    const durationMins = Math.max(3, Math.ceil(qCount * 0.6));
-    const mistakeCount = boosterQuestions.filter(q => q.isMistake).length;
-    const recallCount = qCount - mistakeCount;
-    
-    // 🎯 APPROACH 2: DYNAMIC 70% THRESHOLD (MAX 50 Qs)
-    const poolSize = qCount;
-    const requiredThreshold = Math.min(50, Math.ceil(poolSize * 0.70));
-    const sundayBestAtt = isSun
-      ? userAttemptHistory
-          .filter(a => Number(a.test_id) === -1 && getAttemptLocalDate(a.attempt_date) === todayStr)
-          .reduce((max, a) => Math.max(max, (a.total_correct || 0) + (a.total_incorrect || 0)), 0)
-      : 0;
-    const isQuotaCompleted = isSun
-      ? Boolean(dailyPerf?.is_century_hit || (requiredThreshold > 0 && sundayBestAtt >= requiredThreshold))
-      : isBoosterAttempted;
-
-    document.getElementById("briefingSubjectBadge").innerText = isSun ? "SUNDAY CRUCIBLE EXAM" : "BONUS MASTERY BOOSTER";
-    const statusBadge = document.getElementById("briefingStatusBadge");
-    const examCard = modal.querySelector(".briefing-mode-card.mode-exam");
-
-    if (isQuotaCompleted) {
-      statusBadge.className = "briefing-status-tag status-mastered";
-      statusBadge.innerText = isSun ? "CRUCIBLE CONQUERED" : "COMPLETED TODAY";
-      document.getElementById("briefingScoreMeta").innerText = "Today's quota completed • Practice modes active";
-      if (examCard) {
-        examCard.style.opacity = "0.45";
-        examCard.style.pointerEvents = "none";
-        examCard.setAttribute("title", "Exam Mode is locked: Completed for today.");
-        const tag = examCard.querySelector(".briefing-mode-tag");
-        if (tag) tag.innerText = "LOCKED (COMPLETED)";
-      }
-    } else {
-      statusBadge.className = "briefing-status-tag status-progress";
-      statusBadge.innerText = (isSun && sundayBestAtt > 0) ? `${sundayBestAtt}/${requiredThreshold} TARGET` : `${qCount} DUE`;
-      
-      // 🎯 Display clear target in briefing modal
-      if (isSun) {
-        document.getElementById("briefingScoreMeta").innerText = sundayBestAtt > 0
-          ? `Best: ${sundayBestAtt}/${requiredThreshold} Qs • Retry Exam to secure Streak`
-          : `Target: Min ${requiredThreshold} of ${poolSize} Qs for Streak`;
-      } else {
-        document.getElementById("briefingScoreMeta").innerText = `${mistakeCount} Mistakes • ${recallCount} Recall`;
-      }
-
-      if (examCard) {
-        examCard.style.opacity = "1";
-        examCard.style.pointerEvents = "auto";
-        examCard.removeAttribute("title");
-        const tag = examCard.querySelector(".briefing-mode-tag");
-        if (tag) tag.innerText = "TCS SIMULATION";
-      }
-    }
-    
-    document.getElementById("briefingSetTitle").innerText = isSun ? "Weekly Mastery & Retention Crucible" : "Mistakes & Active Retention Booster";
-    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
-    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs`;
-
-  } else if (testId === -3) {
-    // 🎯 DEDICATED SUBJECT MISTAKE BANK PRE-FLIGHT BRIEFING (DUE QUESTIONS ONLY)
-    const telemetry = getSubjectMistakeTelemetry(activeSubject);
-
-    if (telemetry.inReviewCount === 0) {
-      return showAppNoticeModal("Notice", "Zero Leaks", `No active mistakes found in ${activeSubject}.`, "🛡️", "Dismiss");
-    }
-
-    if (telemetry.dueCount === 0) {
-      return showAppNoticeModal("All Caught Up", "0 Due Today", `Today's review quota for ${activeSubject} is completed. New questions will be scheduled tomorrow!`, "🛡️", "Dismiss");
-    }
-
-    const pool = telemetry.dueMistakes;
-    const CHUNK_SIZE = 25;
-    const totalChunks = Math.max(1, Math.ceil(pool.length / CHUNK_SIZE));
-    const safeChunkIdx = Math.min(activeMistakeChunkIndex, totalChunks - 1);
-    const startIdx = safeChunkIdx * CHUNK_SIZE;
-    const chunkQs = pool.slice(startIdx, startIdx + CHUNK_SIZE);
-    const qCount = chunkQs.length;
-    const durationMins = Math.max(3, Math.ceil(qCount * 0.6));
-    const setNum = safeChunkIdx + 1;
-    const chunkTitle = totalChunks > 1 
-      ? `${activeSubject} Mistake Drill - Set ${setNum}` 
-      : `${activeSubject} Error Rehabilitation Node`;
-
-    document.getElementById("briefingSubjectBadge").innerText = `${activeSubject.toUpperCase()} MISTAKE VAULT`;
-    const statusBadge = document.getElementById("briefingStatusBadge");
-    const examCard = modal.querySelector(".briefing-mode-card.mode-exam");
-
-    statusBadge.className = "briefing-status-tag status-progress";
-    statusBadge.innerText = `${qCount} DUE`;
-    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs (Set ${setNum} of ${totalChunks})`;
-    document.getElementById("briefingScoreMeta").innerText = `4-Stage Spaced Repetition Loop`;
-    if (examCard) {
-      examCard.style.opacity = "1";
-      examCard.style.pointerEvents = "auto";
-      examCard.removeAttribute("title");
-      const tag = examCard.querySelector(".briefing-mode-tag");
-      if (tag) tag.innerText = "TCS SIMULATION";
-    }
-
-    document.getElementById("briefingSetTitle").innerText = chunkTitle;
-    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
-  } else if (testId === -4 || testId === -5 || testId === -7) {
-    const isTopicScoped = testId === -5;
-    const isCrossSubject = testId === -7;
-    const pool = isCrossSubject
-      ? [...(userStarredQuestions || [])]
-      : getStarredTelemetry(activeSubject, activeStarredTopicFilter).filteredStarred;
-    if (!pool.length) {
-      return showAppNoticeModal("No Starred Questions", "Empty Starred Deck", "Tap ☆ on any question while studying to save it here.", "⭐", "Dismiss");
-    }
-
-    const CHUNK_SIZE = 25;
-    const totalChunks = Math.max(1, Math.ceil(pool.length / CHUNK_SIZE));
-    const safeChunkIdx = Math.min(activeStarredChunkIndex, totalChunks - 1);
-    const chunkQs = pool.slice(safeChunkIdx * CHUNK_SIZE, (safeChunkIdx + 1) * CHUNK_SIZE);
-    const qCount = chunkQs.length;
-    const durationMins = Math.max(3, Math.ceil(qCount * 0.6));
-    const setNum = safeChunkIdx + 1;
-    const scopeLabel = isCrossSubject
-      ? "Cross-Subject"
-      : (isTopicScoped ? activeStarredTopicFilter : (activeStarredTopicFilter !== "all" ? activeStarredTopicFilter : activeSubject));
-    const chunkTitle = totalChunks > 1
-      ? `${scopeLabel} Starred - Set ${setNum}`
-      : `${scopeLabel} Starred Questions`;
-
-    document.getElementById("briefingSubjectBadge").innerText = isCrossSubject
-      ? "CROSS-SUBJECT STARRED BANK"
-      : (isTopicScoped ? "TOPIC STARRED BANK" : `${activeSubject.toUpperCase()} STARRED VAULT`);
-    const statusBadge = document.getElementById("briefingStatusBadge");
-
-    statusBadge.className = "briefing-status-tag status-progress";
-    statusBadge.innerText = isCrossSubject ? `${pool.length} TOTAL` : `${qCount} STARRED`;
-    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs (Set ${setNum} of ${totalChunks})`;
-    document.getElementById("briefingScoreMeta").innerText = isCrossSubject
-      ? `${new Set(pool.map(s => (s.subject || "General Studies").trim())).size} Subjects • High-Yield Revision`
-      : `High-Yield Revision • Zero Vault Conflict`;
-    document.getElementById("briefingSetTitle").innerText = chunkTitle;
-    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
-
-    if (totalChunks > 1) {
-      const titleGroup = modal.querySelector(".briefing-title-group");
-      if (titleGroup) {
-        const pillsHtml = Array.from({ length: totalChunks }, (_, idx) => {
-          const cnt = Math.min(CHUNK_SIZE, pool.length - (idx * CHUNK_SIZE));
-          return `<button type="button" class="briefing-chunk-pill ${idx === safeChunkIdx ? "active" : ""}" onclick="openMissionBriefingModal(${testId}, false, ${idx}, '${String(activeStarredTopicFilter || "all").replace(/'/g, "\\'")}')">Set ${idx + 1} (${cnt})</button>`;
-        }).join("");
-        titleGroup.insertAdjacentHTML("beforeend", `<div id="briefingChunkSelector" class="briefing-chunk-pills">${pillsHtml}</div>`);
-      }
-    }
-  } else {
-    // 📁 REGULAR CATALOG QUESTION SET
-    const meta = getSetScoreMeta(testId);
-    const setCat = meta.setCat;
-    if (!setCat) return;
-
-    const { qCount, duration: durationMins, attempts, isAtt, bestScore, maxMarks, bestPct: pct } = meta;
-
-    document.getElementById("briefingSubjectBadge").innerText = (setCat.subject || activeSubject || "GENERAL STUDIES").toUpperCase();
-    
-    const statusBadge = document.getElementById("briefingStatusBadge");
-    if (!isAtt) {
-      statusBadge.className = "briefing-status-tag status-unattempted";
-      statusBadge.innerText = "UNATTEMPTED";
-    } else if (pct >= 100) {
-      statusBadge.className = "briefing-status-tag status-mastered";
-      statusBadge.innerText = `MASTERED ${bestScore}/${maxMarks}`;
-    } else {
-      statusBadge.className = "briefing-status-tag status-progress";
-      statusBadge.innerText = `IN PROGRESS (${bestScore}/${maxMarks})`;
-    }
-
-    document.getElementById("briefingSetTitle").innerText = setCat.test_title || "Question Set";
-    document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
-    document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs`;
-    document.getElementById("briefingScoreMeta").innerText = isAtt 
-      ? `★ Best: ${bestScore}/${maxMarks} (${Math.round(pct)}%)`
-      : `★ Best: Untested`;
-    renderBriefingAttemptHistory(attempts, maxMarks);
-
-    const tidKey = String(testId);
-    let resolvedSnap = lastAttemptWeakCache.get(tidKey) || null;
-    if (isAtt && !lastAttemptWeakCache.has(tidKey)) {
-      const fetchPromise = fetchLatestWeakSnapshot(testId);
-      const raced = await Promise.race([
-        fetchPromise.then(snap => ({ done: true, snap })),
-        new Promise(resolve => setTimeout(() => resolve({ done: false, snap: null }), 180))
-      ]);
-      if (scopeSeq !== _briefingScopeFetchSeq || String(activeBriefingTestId) !== tidKey) return;
-      if (raced.done) {
-        resolvedSnap = raced.snap;
-      } else {
-        fetchPromise.then(snap => {
-          if (scopeSeq !== _briefingScopeFetchSeq || String(activeBriefingTestId) !== tidKey) return;
-          if (snap) renderBriefingScopeBar(testId, qCount, snap);
-        });
-      }
-    }
-    renderBriefingScopeBar(testId, qCount, resolvedSnap);
-  }
-
-  modal.style.setProperty("display", "flex", "important");
-  modal.style.pointerEvents = "auto";
-};
-
-window.closeMissionBriefingModal = function(preserveSprint = false) {
-  _briefingScopeFetchSeq++;
-  activeBriefingScope = "all";
-  activeBriefingScopeMeta = null;
-  if (!preserveSprint) setSprintTimerSetting(0);
-  const scopeBarEl = document.getElementById("briefingScopeBar");
-  if (scopeBarEl) { scopeBarEl.style.display = "none"; scopeBarEl.dataset.sig = ""; }
-  renderBriefingAttemptHistory(null);
-  const modal = document.getElementById("missionBriefingModal");
-  if (modal) {
-    modal.style.setProperty("display", "none", "important");
-    modal.style.pointerEvents = "none";
-    modal.querySelector(".mission-briefing-sheet")?.classList.remove("theme-mistake-briefing");
-    resetBriefingExamCardState(modal);
-  }
-  activeBriefingTestId = null;
-};
-
-window.executeBriefingMode = function(mode) {
-  const tId = activeBriefingTestId;
-  const chosenScope = activeBriefingScope || "all";
-  const normalizedMode = (mode === 'flashcard' || mode === 'flashcards') ? 'flashcards' : mode;
-
-  if (tId > 0 && normalizedMode === 'exam' && chosenScope !== "all") {
-    setBriefingScope("all");
-    return;
-  }
-
-  closeMissionBriefingModal(normalizedMode === 'exam');
-  if (tId === null || tId === undefined) return;
-  
-  if (tId === -1) {
-    launchBoosterMode(normalizedMode);
-  } else if (tId === -3) {
-    launchSubjectMistakeMode(normalizedMode);
-  } else if (tId === -4 || tId === -5 || tId === -7) {
-    launchStarredBankMode(normalizedMode, tId === -5, tId === -7);
-  } else {
-    if (normalizedMode === 'exam') {
-      launchAssessment(tId);
-    } else {
-      launchPracticeMode(tId, normalizedMode, null, chosenScope);
-    }
-  }
-};
-
-
-// ==========================================================================
 // 8. HOME DECK & PLAYLIST ENGINE (QUANTUM CORE BOOSTER & ANTI-DRIFT ROLLOVER)
 // ==========================================================================
 function getMilestoneBeaconHtml(count) {
@@ -4318,27 +3766,6 @@ function getPlaylistVisualTheme(pName) {
   return { theme: "theme-custom", heroClass: "", category: "curated", icon: "📁", label: pName, tag: "CUSTOM COLLECTION", artBg: "linear-gradient(135deg, #4c1d95, #7c3aed)" };
 }
 
-function orderStageItems(items, isToday, filterKey, sortKey) {
-  const filtered = (items || []).filter(i => {
-    if (filterKey === "all") return true;
-    if (isToday) {
-      return filterKey === "done_today" ? isSetAttemptedToday(i.test_id) : !isSetAttemptedToday(i.test_id);
-    }
-    return getSetScoreMeta(i.test_id).status === filterKey;
-  });
-  const sorted = sortStageSetEntries(filtered, sortKey, i => i.test_id);
-  const byPin = (arr) => [
-    ...arr.filter(i => isSetPinned(i.test_id)),
-    ...arr.filter(i => !isSetPinned(i.test_id))
-  ];
-  return isToday
-    ? [
-        ...byPin(sorted.filter(i => !isSetAttemptedToday(i.test_id))),
-        ...byPin(sorted.filter(i => isSetAttemptedToday(i.test_id)))
-      ]
-    : byPin(sorted);
-}
-
 function buildDashboardStageGridHtml(activePl) {
   if (!activePl) return "";
   const vis = getPlaylistVisualTheme(activePl.playlist_name);
@@ -4383,19 +3810,6 @@ function buildDashboardStageGridHtml(activePl) {
   }
 
   return `${setsHtml}${getPlaylistAddBtnHtml(activePl.id, activePl.playlist_name)}`;
-}
-
-function syncStageFilterControlsUI(stageEl, filterKey, sortKey) {
-  if (!stageEl) return;
-  stageEl.querySelectorAll(".yt-stage-filter-chips .yt-chip[data-filter]").forEach(btn => {
-    btn.classList.toggle("active", btn.getAttribute("data-filter") === filterKey);
-  });
-  const sortBtn = stageEl.querySelector(".btn-yt-sort-pill");
-  if (sortBtn) {
-    sortBtn.classList.toggle("has-active-sort", sortKey !== "default");
-    const labelSpan = sortBtn.querySelector("span");
-    if (labelSpan) labelSpan.innerText = getSortPillLabel(sortKey);
-  }
 }
 
 function updateDashboardStageInPlace() {
@@ -5048,364 +4462,6 @@ function autoExpandPlaylistCard(pName) {
   return true;
 }
 
-const STAGE_SORT_OPTIONS = [
-  {
-    key: "default",
-    shortLabel: "Sort",
-    title: "Default Order",
-    sub: "Original queue or set sequence",
-    icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`
-  },
-  {
-    key: "weakest",
-    shortLabel: "Weakest",
-    title: "Weakest Score First",
-    sub: "Lowest accuracy sets on top for priority revision",
-    icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"></polyline><polyline points="17 18 23 18 23 12"></polyline></svg>`
-  },
-  {
-    key: "unattempted",
-    shortLabel: "Unattempted",
-    title: "Unattempted First",
-    sub: "Fresh sets first, attempted sets below",
-    icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>`
-  },
-  {
-    key: "name",
-    shortLabel: "Name A–Z",
-    title: "Name (A → Z • Numeric)",
-    sub: "Natural alphabetical & set number order",
-    icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5h10"></path><path d="M11 9h7"></path><path d="M11 13h4"></path><path d="M3 17l3 3 3-3"></path><path d="M6 18V4"></path></svg>`
-  },
-  {
-    key: "subject",
-    shortLabel: "Subject",
-    title: "Subject-Wise (A → Z)",
-    sub: "Group sets cleanly by subject domain",
-    icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`
-  },
-  {
-    key: "quickest",
-    shortLabel: "Quickest",
-    title: "Quickest First",
-    sub: "Shortest duration & fewest questions first",
-    icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`
-  }
-];
-
-
-function getSortPillLabel(sortKey) {
-  const found = STAGE_SORT_OPTIONS.find(o => o.key === sortKey);
-  return found && found.key !== "default" ? found.shortLabel : "Sort";
-}
-
-function sortStageSetEntries(entries, sortKey, getTestIdFn) {
-  const list = [...(entries || [])];
-  if (!sortKey || sortKey === "default") return list;
-
-  const numCmp = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" });
-  const metaMap = new Map();
-  list.forEach(item => {
-    const id = getTestIdFn(item);
-    const key = String(id);
-    if (!metaMap.has(key)) metaMap.set(key, getSetScoreMeta(id));
-  });
-
-  return list.sort((itemA, itemB) => {
-    const mA = metaMap.get(String(getTestIdFn(itemA)));
-    const mB = metaMap.get(String(getTestIdFn(itemB)));
-
-    if (sortKey === "weakest") {
-      if (mA.isAtt !== mB.isAtt) return mA.isAtt ? -1 : 1;
-      if (mA.isAtt && mB.isAtt && Math.abs(mA.bestPct - mB.bestPct) > 0.01) {
-        return mA.bestPct - mB.bestPct;
-      }
-      return numCmp(mA.title, mB.title);
-    }
-
-    if (sortKey === "unattempted") {
-      if (mA.isAtt !== mB.isAtt) return mA.isAtt ? 1 : -1;
-      return numCmp(mA.title, mB.title);
-    }
-
-    if (sortKey === "name") {
-      return numCmp(mA.title, mB.title);
-    }
-
-    if (sortKey === "subject") {
-      const sA = (mA.setCat?.subject || "General Studies").trim();
-      const sB = (mB.setCat?.subject || "General Studies").trim();
-      const subDiff = numCmp(sA, sB);
-      return subDiff !== 0 ? subDiff : numCmp(mA.title, mB.title);
-    }
-
-    if (sortKey === "quickest") {
-      if (mA.duration !== mB.duration) return mA.duration - mB.duration;
-      if (mA.qCount !== mB.qCount) return mA.qCount - mB.qCount;
-      return numCmp(mA.title, mB.title);
-    }
-
-    return 0;
-  });
-}
-
-window.openStageSortSheet = function(scope = "dashboard") {
-  activeSortSheetScope = scope;
-  const activeKey = scope === "library" ? libStageSort : ytStageSort;
-  const { overlay, sheet } = openBottomSheetDrawer("stageSortBottomSheetOverlay", "stageSortBottomSheet", closeStageSortSheet);
-  const checkSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-
-  sheet.innerHTML = `
-    <div class="bottom-sheet-drag-handle" onclick="closeStageSortSheet()"></div>
-    <div class="bottom-sheet-header">
-      <div class="bottom-sheet-title-group">
-        <span class="bottom-sheet-badge">SEQUENCE ENGINE</span>
-        <h4 class="bottom-sheet-title">Sort Question Sets</h4>
-      </div>
-      <button type="button" class="btn-close-sheet" onclick="closeStageSortSheet()" title="Close">✕</button>
-    </div>
-    <div class="sort-options-stream">
-      ${STAGE_SORT_OPTIONS.map(opt => {
-        const isSelected = opt.key === activeKey;
-        return `
-          <button type="button" class="sort-option-row ${isSelected ? "active-sort" : ""}" onclick="applyStageSortOption('${opt.key}')">
-            <div class="sort-option-left">
-              <div class="sort-option-icon">${opt.icon}</div>
-              <div class="sort-option-text">
-                <span class="sort-option-title">${opt.title}</span>
-                <span class="sort-option-sub">${opt.sub}</span>
-              </div>
-            </div>
-            <span class="sort-option-check">${isSelected ? checkSvg : ""}</span>
-          </button>
-        `;
-      }).join("")}
-    </div>
-  `;
-
-  showBottomSheetDrawer(overlay, sheet);
-};
-
-window.closeStageSortSheet = () => closeBottomSheetDrawer("stageSortBottomSheetOverlay", "stageSortBottomSheet");
-
-window.applyStageSortOption = function(sortKey) {
-  closeStageSortSheet();
-  if (activeSortSheetScope === "library") {
-    libStageSort = sortKey || "default";
-    if (!updateLibStageInPlace()) renderTopicSets();
-  } else {
-    ytStageSort = sortKey || "default";
-    if (!updateDashboardStageInPlace()) renderHomePlaylists();
-  }
-};
-
-
-const STAGE_SEARCH_CONFIG = {
-  dashboard: {
-    getOpen: () => isYtStageSearchOpen,
-    setOpen: (v) => { isYtStageSearchOpen = v; },
-    getQuery: () => ytStageSearchQuery,
-    setQuery: (v) => { ytStageSearchQuery = v; },
-    wrapId: "ytStageSearchWrap",
-    triggerId: "btnYtStageSearchOpen",
-    mobInputId: "ytStageSearchInput",
-    deskInputId: "ytDeskStageSearchInput",
-    deskClearId: "btnYtDeskSearchClear",
-    gridSelector: ".yt-playlist-stage .yt-stage-grid",
-    cardSelector: ".swipe-item-wrapper",
-    emptyId: "ytStageSearchEmpty",
-    getEmptyAnchor: (grid) => grid.querySelector("#ytTodayDoneGroup") || grid.querySelector(".btn-create-playlist-trigger") || null,
-    matchCard: (wrapper, q) => {
-      const tid = wrapper.getAttribute("data-test-id");
-      const cat = catalogMap.get(String(tid));
-      const title = (wrapper.querySelector(".set-tile-title")?.innerText || cat?.test_title || "").toLowerCase();
-      const subj = (cat?.subject || "").toLowerCase();
-      const topic = (cat?.topic || "").toLowerCase();
-      return !q || title.includes(q) || subj.includes(q) || topic.includes(q);
-    }
-  },
-  library: {
-    getOpen: () => isLibTopicSearchOpen,
-    setOpen: (v) => { isLibTopicSearchOpen = v; },
-    getQuery: () => libTopicSearchQuery,
-    setQuery: (v) => { libTopicSearchQuery = v; },
-    wrapId: "ytLibTopicSearchWrap",
-    triggerId: "btnYtLibTopicSearchOpen",
-    mobInputId: "ytLibTopicSearchInput",
-    deskInputId: "ytLibDeskSearchInput",
-    deskClearId: "btnLibDeskSearchClear",
-    gridSelector: "#ytLibStage .yt-stage-grid",
-    cardSelector: ".set-tile",
-    emptyId: "ytLibTopicSearchEmpty",
-    getEmptyAnchor: () => null,
-    matchCard: (tile, q) => {
-      const title = (tile.querySelector(".set-tile-title")?.innerText || "").toLowerCase();
-      return !q || title.includes(q);
-    }
-  }
-};
-
-function toggleStageSearchByScope(scope, openState) {
-  const cfg = STAGE_SEARCH_CONFIG[scope];
-  if (!cfg) return;
-  const nextOpen = typeof openState === "boolean" ? openState : !cfg.getOpen();
-  cfg.setOpen(nextOpen);
-  if (!nextOpen) cfg.setQuery("");
-
-  const wrap = document.getElementById(cfg.wrapId);
-  const triggerBtn = document.getElementById(cfg.triggerId);
-  const inp = document.getElementById(cfg.mobInputId);
-  if (wrap) wrap.classList.toggle("open", nextOpen);
-  if (triggerBtn) triggerBtn.style.display = nextOpen ? "none" : "inline-flex";
-  if (nextOpen && inp) {
-    inp.value = cfg.getQuery();
-    setTimeout(() => inp.focus(), 40);
-  } else {
-    filterStageSetsByScope(scope, "");
-  }
-}
-
-function clearDeskStageSearchByScope(scope) {
-  const cfg = STAGE_SEARCH_CONFIG[scope];
-  if (!cfg) return;
-  const deskInp = document.getElementById(cfg.deskInputId);
-  if (deskInp) {
-    deskInp.value = "";
-    deskInp.focus();
-  }
-  filterStageSetsByScope(scope, "");
-}
-
-function filterStageSetsByScope(scope, rawQuery) {
-  const cfg = STAGE_SEARCH_CONFIG[scope];
-  if (!cfg) return;
-  const normalized = String(rawQuery || "");
-  cfg.setQuery(normalized);
-  const q = normalized.trim().toLowerCase();
-
-  const deskClear = document.getElementById(cfg.deskClearId);
-  if (deskClear) deskClear.style.display = q ? "inline-flex" : "none";
-
-  const grid = document.querySelector(cfg.gridSelector);
-  if (!grid) return;
-
-  let visible = 0;
-  grid.querySelectorAll(cfg.cardSelector).forEach(el => {
-    const matched = cfg.matchCard(el, q);
-    el.style.display = matched ? "" : "none";
-    if (matched) visible++;
-  });
-
-  if (scope === "dashboard") {
-    const doneGroup = grid.querySelector("#ytTodayDoneGroup");
-    if (doneGroup) {
-      const doneCards = Array.from(doneGroup.querySelectorAll(cfg.cardSelector));
-      const doneVisible = doneCards.filter(el => el.style.display !== "none").length;
-      const cntEl = doneGroup.querySelector("#ytTodayDoneCount");
-      if (cntEl) cntEl.innerText = String(q ? doneVisible : doneCards.length);
-      if (q) {
-        doneGroup.style.display = doneVisible > 0 ? "" : "none";
-        if (doneVisible > 0) doneGroup.classList.remove("is-collapsed");
-      } else {
-        doneGroup.style.display = "";
-        doneGroup.classList.toggle("is-collapsed", isTodayCompletedCollapsed);
-      }
-    }
-  }
-
-  let emptyEl = document.getElementById(cfg.emptyId);
-  if (q && visible === 0) {
-    if (!emptyEl) {
-      emptyEl = document.createElement("div");
-      emptyEl.id = cfg.emptyId;
-      emptyEl.style.cssText = "text-align:center; padding:26px 14px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;";
-      grid.insertBefore(emptyEl, cfg.getEmptyAnchor(grid));
-    }
-    emptyEl.innerText = `No sets found matching "${normalized.trim()}"`;
-  } else if (emptyEl) {
-    emptyEl.remove();
-  }
-}
-
-function buildStageTopBarHtml({
-  isOpen,
-  wrapId,
-  inputId,
-  openBtnId,
-  placeholder,
-  query,
-  backOnclick,
-  backTitle,
-  oninputFn,
-  closeOnclick,
-  openOnclick,
-  extraRightHtml = ""
-}) {
-  const searchSvg = getSearchIconSvg(17);
-  return `
-    <div class="yt-stage-topbar">
-      <div class="yt-stage-topbar-left">
-        <button type="button" class="btn-yt-stage-back" onclick="${backOnclick}" title="${backTitle}">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
-        </button>
-      </div>
-      <div class="yt-stage-search-wrap ${isOpen ? "open" : ""}" id="${wrapId}">
-        ${searchSvg}
-        <input type="text" id="${inputId}" class="yt-stage-search-input" placeholder="${placeholder}" value="${escapeHtmlText(query)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${oninputFn}(this.value)" />
-        <button type="button" class="btn-yt-search-clear" onclick="${closeOnclick}" title="Close Search">✕</button>
-      </div>
-      <div class="yt-stage-topbar-right">
-        <button type="button" id="${openBtnId}" class="btn-yt-stage-icon" style="display:${isOpen ? "none" : "inline-flex"};" onclick="${openOnclick}" title="Search Sets">${searchSvg}</button>
-        ${extraRightHtml}
-      </div>
-    </div>
-  `;
-}
-
-function buildStageFilterBarHtml({
-  scope,
-  sortKey,
-  filterKey,
-  filterFnName,
-  counts,
-  isTodayChecklist = false,
-  searchQuery,
-  deskInputId,
-  filterSearchFnName,
-  deskClearId,
-  clearSearchFnName,
-  searchSvg = getSearchIconSvg(17)
-}) {
-  const safeQuery = String(searchQuery || "");
-  const statusChipsHtml = isTodayChecklist
-    ? `
-        <button type="button" class="yt-chip ${filterKey === "all" ? "active" : ""}" data-filter="all" onclick="${filterFnName}('all')">All (${counts.all})</button>
-        <button type="button" class="yt-chip ${filterKey === "pending" ? "active" : ""}" data-filter="pending" onclick="${filterFnName}('pending')">Pending (${counts.pending})</button>
-        <button type="button" class="yt-chip ${filterKey === "done_today" ? "active" : ""}" data-filter="done_today" onclick="${filterFnName}('done_today')">Done Today (${counts.doneToday})</button>
-      `
-    : `
-        <button type="button" class="yt-chip ${filterKey === "all" ? "active" : ""}" data-filter="all" onclick="${filterFnName}('all')">All (${counts.all})</button>
-        <button type="button" class="yt-chip ${filterKey === "unattempted" ? "active" : ""}" data-filter="unattempted" onclick="${filterFnName}('unattempted')">Unattempted (${counts.unattempted})</button>
-        <button type="button" class="yt-chip ${filterKey === "revise" ? "active" : ""}" data-filter="revise" onclick="${filterFnName}('revise')">Revise (${counts.revise})</button>
-        <button type="button" class="yt-chip ${filterKey === "mastered" ? "active" : ""}" data-filter="mastered" onclick="${filterFnName}('mastered')">Mastered (${counts.mastered})</button>
-      `;
-
-  return `
-    <div class="yt-stage-filter-bar">
-      <div class="yt-stage-filter-chips">
-        <button type="button" class="yt-chip btn-yt-sort-pill ${sortKey !== "default" ? "has-active-sort" : ""}" onclick="openStageSortSheet('${scope}')" title="Sort Sets">${sortArrowsSvg}<span>${getSortPillLabel(sortKey)}</span></button>
-        ${statusChipsHtml}
-      </div>
-
-      <div class="yt-filter-search-pill">
-        ${searchSvg}
-        <input type="text" id="${deskInputId}" class="yt-filter-search-input" placeholder="Search sets..." value="${escapeHtmlText(safeQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${filterSearchFnName}(this.value)" />
-        <button type="button" class="btn-yt-filter-clear" id="${deskClearId}" style="display:${safeQuery ? "inline-flex" : "none"};" onclick="${clearSearchFnName}()" title="Clear Search">✕</button>
-      </div>
-    </div>
-  `;
-}
-
 window.setYtPlaylistFilter = function(filterKey) {
   ytPlaylistFilter = filterKey || "all";
   renderHomePlaylists();
@@ -5544,139 +4600,6 @@ window.moveSetToToday = async function(event, fromPlaylistId, testId) {
   }
 };
 
-function buildCatalogSetCardHtml(testId, options = {}) {
-  const {
-    fallbackSubject = "",
-    isRollover = false,
-    playlistContext = null,
-    isStagingQueue = false,
-    isTodayChecklist = false,
-    isSelectionMode = false,
-    showDomainTag = false
-  } = options;
-
-
-  const meta = getSetScoreMeta(testId);
-  if (!meta.setCat) return "";
-
-  const subj = (meta.setCat.subject || fallbackSubject || "GEN").trim();
-  const topicLabel = (meta.setCat.topic || "").trim();
-  const domainCrumbHtml = showDomainTag
-    ? `<div class="set-domain-crumb" title="${subj}${topicLabel ? " › " + topicLabel : ""}">${subj}${topicLabel ? " › " + topicLabel : ""}</div>`
-    : "";
-  const subCode = subj.substring(0, 4).toUpperCase();
-
-  if (isSelectionMode) {
-    const inTarget = targetPlaylistForSelection && userPlaylistItems.some(
-      pi => String(pi.playlist_id) === String(targetPlaylistForSelection.id) && String(pi.test_id) === String(testId)
-    );
-    return `
-      <div class="set-tile yt-stage-card is-staging-card" data-test-id="${testId}" data-status="${meta.status}">
-        <div class="yt-media-thumb">
-          <span class="yt-media-sub-code">${subCode}</span>
-          <span class="yt-media-q-pill">${meta.qCount} Qs</span>
-        </div>
-        <div class="yt-stage-card-body">
-          <div class="set-tile-header">
-            <div class="set-tile-title-group">${domainCrumbHtml}<div class="set-tile-title">${meta.title}</div></div>
-          </div>
-          <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span></div>
-
-          <button type="button" class="btn-bookmark-stage ${inTarget ? "saved" : ""}" id="btnStage_${testId}" onclick="event.stopPropagation(); toggleDirectStaging(${testId}, this)">
-            ${inTarget ? bookmarkFilledSvg : bookmarkOutlineSvg}
-            <span class="stage-label">${inTarget ? "Saved to playlist" : "Save to playlist"}</span>
-          </button>
-        </div>
-      </div>
-    `;
-  }
-
-  const isPinned = isSetPinned(testId);
-  const thumbPinBadge = isPinned
-    ? `<span class="yt-media-pin-badge" title="Pinned to Top">${getPinnedRedSvg(10, 1.3)}</span>`
-    : "";
-  const metaPinTag = isPinned
-    ? `<span class="set-meta-pin-tag" title="Pinned to Top">${getPinnedRedSvg(11, 1.3)} Pinned</span>`
-    : "";
-  const doneToday = isTodayChecklist && isSetAttemptedToday(testId);
-  const rolloverTagHtml = (!doneToday && isRollover) ? `<span class="set-rollover-tag">⚠️ ROLLOVER</span>` : "";
-  const thumbDoneBadge = doneToday
-    ? `<span class="yt-media-done-badge" title="Completed Today">${checkIconSvg}</span>`
-    : "";
-  const inlineDoneCheck = doneToday
-    ? `<span class="set-title-done-check" title="Completed Today">${checkIconSvg}</span>`
-    : "";
-
-  let scoreLine = `<span style="color:var(--text-muted);"><span class="set-untested-dur">${meta.duration}m • </span>Untested</span>`;
-  if (meta.isAtt && meta.attempts.length > 0) {
-    const fmtBest = Number.isInteger(meta.bestScore) ? meta.bestScore : meta.bestScore.toFixed(1);
-    const attCount = meta.attempts.length;
-    const attTitle = `${attCount} ${attCount === 1 ? "Attempt" : "Attempts"}`;
-    scoreLine = `<span class="set-best-score" style="color:${meta.bestPct >= 100 ? 'var(--success-dark)' : 'var(--warning-dark)'}; font-weight:700;">★ ${fmtBest}/${meta.maxMarks} (${Math.round(meta.bestPct)}%)</span><span class="set-att-pill" title="${attTitle}">${attCount} att</span>`;
-  }
-
-
-  const starredPl = getSystemPlaylist("Starred Sets");
-  const isStarred = starredPl && userPlaylistItems.some(pi => String(pi.playlist_id) === String(starredPl.id) && String(pi.test_id) === String(testId));
-  const pNameSafe = playlistContext ? playlistContext.name.replace(/'/g, "\\'") : "";
-  const threeDotsOnclick = playlistContext
-    ? `openThreeDotsMenu(event, ${testId}, '${playlistContext.id}', '${pNameSafe}')`
-    : `openThreeDotsMenu(event, ${testId}, null, null)`;
-
-  const ctaLabel = (isTodayChecklist && (doneToday || meta.isAtt))
-    ? "Revise →"
-    : (meta.isAtt ? "Retake →" : "Start →");
-  const footerRight = (playlistContext && isStagingQueue)
-    ? `<button type="button" class="btn-move-today" onclick="moveSetToToday(event, '${playlistContext.id}', ${testId})">Move to Today ➔</button>`
-    : `<span class="yt-quiet-cta">${ctaLabel}</span>`;
-
-  const cardHtml = `
-    <div class="set-tile yt-stage-card ${doneToday ? "is-done-today" : ""}" data-test-id="${testId}" data-status="${meta.status}" onclick="if(!event.target.closest('button')) openMissionBriefingModal(${testId})">
-      <div class="yt-media-thumb">
-        ${thumbPinBadge}
-        ${thumbDoneBadge}
-        <span class="yt-media-sub-code">${subCode}</span>
-        <span class="yt-media-q-pill">${meta.qCount} Qs</span>
-      </div>
-      <div class="yt-stage-card-body">
-        <div class="set-tile-header">
-          <div class="set-tile-title-group">
-            ${rolloverTagHtml}
-            ${domainCrumbHtml}
-            <div class="set-tile-title">${inlineDoneCheck}${meta.title}</div>
-          </div>
-
-          <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
-            <button type="button" class="btn-star-set ${isStarred ? "starred" : ""}" data-test-id="${testId}" onclick="toggleStarSet(event, ${testId})" title="${isStarred ? "Unstar set" : "Star set"}">${starIconSvg}</button>
-            <button type="button" class="btn-three-dots" onclick="${threeDotsOnclick}" title="Options">${threeDotsSvg}</button>
-          </div>
-        </div>
-        <div class="set-tile-meta"><span>${clockSvg} ${meta.duration}m</span><span>${docSvg} ${meta.qCount} Qs</span>${metaPinTag}</div>
-        <div class="yt-quiet-footer">
-          <div class="set-score-info" style="margin:0;">${scoreLine}</div>
-          ${footerRight}
-        </div>
-      </div>
-    </div>
-  `;
-
-  if (playlistContext) {
-    return `
-      <div class="swipe-item-wrapper" data-test-id="${testId}" data-playlist-id="${playlistContext.id}">
-        <div class="swipe-action-backdrop" onclick="executeSwipeRemove('${playlistContext.id}', ${testId}, '${pNameSafe}', this)">
-          <span class="swipe-action-label">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
-            <span>Remove</span>
-          </span>
-        </div>
-        ${cardHtml}
-      </div>
-    `;
-  }
-
-  return cardHtml;
-}
-
 function renderStageSetCardHtml(item, pName, isStagingQueue = false, isTodayChecklist = false) {
   return buildCatalogSetCardHtml(item.test_id, {
     fallbackSubject: "GEN",
@@ -5778,60 +4701,6 @@ window.toggleDirectStaging = async function(testId, btnEl = null) {
   }
 
   updateStagingDockUI();
-};
-
-let currentThreeDotsPlaylistContext = null, currentThreeDotsWrapper = null;
-
-window.openThreeDotsMenu = function(event, testId, playlistId = null, playlistName = null) {
-  if (event) { event.preventDefault(); event.stopPropagation(); }
-  currentThreeDotsTestId = testId; 
-  currentThreeDotsPlaylistContext = (playlistId && playlistName) ? { playlistId, playlistName } : null;
-  currentThreeDotsWrapper = event?.target?.closest('.swipe-item-wrapper') || null;
-  closePlaylistActionMenu();
-  const menu = document.getElementById("threeDotsMenu"), overlay = document.getElementById("threeDotsMenuOverlay"); 
-  if (!menu || !overlay) return;
-
-  const labelPinSet = document.getElementById("labelPopupPinSet");
-  const iconPinSet = document.getElementById("iconPopupPinSet");
-  const pinnedNow = isSetPinned(testId);
-  if (labelPinSet) labelPinSet.innerText = pinnedNow ? "Unpin Set" : "Pin to Top";
-  if (iconPinSet) {
-    iconPinSet.innerHTML = getPinOutlineSvg(15, pinnedNow);
-  }
-  const btnRemove = document.getElementById("btnPopupRemoveFromPlaylist"), labelRemove = document.getElementById("labelPopupRemoveFromPlaylist");
-  if (btnRemove && labelRemove) {
-    if (currentThreeDotsPlaylistContext) {
-      const friendlyNames = { 'Today': "Today's Payload", 'Tomorrow': "Tomorrow's Queue", 'This Week': "This Week Backlog", 'Starred Sets': "Starred Sets" };
-      labelRemove.innerText = `Remove from ${friendlyNames[playlistName] || playlistName}`;
-      btnRemove.style.display = "flex";
-    } else { btnRemove.style.display = "none"; }
-  }
-
-  openAnchoredPopupMenu(event.currentTarget, menu, overlay, 190, currentThreeDotsPlaylistContext ? 112 : 76);
-};
-
-window.closeThreeDotsMenu = function() {
-  closeAnchoredPopupMenu("threeDotsMenu", "threeDotsMenuOverlay");
-  currentThreeDotsPlaylistContext = null;
-  currentThreeDotsWrapper = null;
-};
-
-window.triggerPinSetFromMenu = function() {
-  const tId = currentThreeDotsTestId;
-  closeThreeDotsMenu();
-  if (tId !== null && tId !== undefined) togglePinSet(tId);
-};
-
-window.triggerBottomSheetFromMenu = function() { 
-  const tId = currentThreeDotsTestId; closeThreeDotsMenu(); if (tId) openPlaylistBottomSheet(tId); 
-};
-
-window.triggerRemoveFromPlaylistFromMenu = function(event) {
-  if (event) { event.preventDefault(); event.stopPropagation(); }
-  if (!currentThreeDotsTestId || !currentThreeDotsPlaylistContext) return;
-  const { playlistId, playlistName } = currentThreeDotsPlaylistContext, testId = currentThreeDotsTestId, wrapper = currentThreeDotsWrapper;
-  closeThreeDotsMenu();
-  executeSwipeRemove(playlistId, testId, playlistName, wrapper);
 };
 
 window.openPlaylistBottomSheet = function(testId) {
