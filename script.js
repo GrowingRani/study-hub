@@ -1,109 +1,40 @@
 // ==========================================================================
 // 1. CONFIGURATION & SUPABASE INITIALIZATION
 // ==========================================================================
-const SUPABASE_URL = "https://hqrbqqdjbswbvfhhqefw.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhxcmJxcWRqYnN3YnZmaGhxZWZ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0NjI5ODgsImV4cCI6MjEwNzAzODk4OH0.iTay17X_Ysep1r-NLPSWpAzlQF-fmBb0sw1v7ptsdpE";
-const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-// ==========================================================================
-// 2. UNIVERSAL ANSWER NORMALIZATION & REUSABLE OUTLINE ICONS
-// ==========================================================================
-function isOptionMatching(optId, answerKey) {
-  if (optId === null || optId === undefined || answerKey === null || answerKey === undefined) return false;
-  const o = String(optId).trim().toUpperCase();
-  const a = String(answerKey).trim().toUpperCase();
-  if (o === a) return true;
-
-  const toOptionIndex = (val) => {
-    if (/^[A-Z]$/.test(val)) return val.charCodeAt(0) - 64; // A=1 ... E=5 ... Z=26
-    if (/^\d+$/.test(val)) return Number(val);
-    return null;
-  };
-
-  const idxO = toOptionIndex(o);
-  const idxA = toOptionIndex(a);
-  return idxO !== null && idxA !== null && idxO === idxA;
-}
-
-
-function getNormalizedCorrectAnswerId(rawAnswer, optionsArray) {
-  if (!optionsArray || !Array.isArray(optionsArray)) return String(rawAnswer || "");
-  let ca = "";
-  if (typeof rawAnswer === "object" && rawAnswer !== null) { 
-    ca = String(rawAnswer.en || rawAnswer.text || rawAnswer.id || "").trim(); 
-  } else {
-    ca = String(rawAnswer || "").trim();
-    if (ca.startsWith("{") && ca.endsWith("}")) { 
-      try { 
-        let p = JSON.parse(ca); 
-        ca = String(p.en || p.text || p.id || "").trim(); 
-      } catch(e) { 
-        ca = ca.trim(); 
-      } 
-    }
-  }
-  let matched = optionsArray.find(o => {
-    let oid = String(o.id || "").trim();
-    let ot = String(o.en || o.text || "").trim();
-    return isOptionMatching(oid, ca) || (ot !== "" && ot.toUpperCase() === ca.toUpperCase()) || o.isCorrect === true || o.is_correct === true;
-  });
-  return matched ? String(matched.id) : (ca || String(rawAnswer));
-}
-
-// 🚀 UNIVERSAL OPTIONS JSON PARSER (ZERO-CRASH FALLBACK)
-function parseQuestionOptions(optionsRaw) {
-  if (Array.isArray(optionsRaw)) return optionsRaw;
-  if (!optionsRaw) return [];
-  try {
-    return typeof optionsRaw === 'string' ? JSON.parse(optionsRaw) : optionsRaw;
-  } catch (e) {
-    return [];
-  }
-}
-
-// 🚀 CRASH-PROOF CENTRALIZED STORAGE ENGINE (WITH IN-MEMORY FALLBACK)
-const appStorage = {
-  _mem: new Map(),
-  get(key, fallback = null) {
-    try {
-      const val = localStorage.getItem(key);
-      return val !== null ? val : fallback;
-    } catch (e) {
-      return this._mem.has(key) ? this._mem.get(key) : fallback;
-    }
-  },
-  set(key, val) {
-    try {
-      localStorage.setItem(key, String(val));
-    } catch (e) {
-      console.warn("Storage quota/access issue, fallback to memory:", key);
-      this._mem.set(key, String(val));
-    }
-  },
-  getJSON(key, fallback = null) {
-    try {
-      const raw = this.get(key);
-      if (!raw) return fallback;
-      return JSON.parse(raw);
-    } catch (e) {
-      return fallback;
-    }
-  },
-  setJSON(key, obj) {
-    try {
-      this.set(key, JSON.stringify(obj));
-    } catch (e) {
-      console.warn("JSON stringify/storage error for:", key, e);
-    }
-  },
-  remove(key) {
-    try {
-      localStorage.removeItem(key);
-    } catch (e) {
-      this._mem.delete(key);
-    }
-  }
-};
+import { supabaseClient, MAIN_TABS } from "./js/config.js";
+import { appStorage } from "./js/storage.js";
+import {
+  isOptionMatching,
+  getNormalizedCorrectAnswerId,
+  parseQuestionOptions,
+  getLocalDateString,
+  getAttemptLocalDate,
+  shuffleArray,
+  isSunday,
+  escapeHtmlText,
+  resolveBilingualField,
+  flipReorderElements
+} from "./js/utils.js";
+import {
+  clockSvg,
+  docSvg,
+  bookmarkOutlineSvg,
+  bookmarkFilledSvg,
+  starIconSvg,
+  checkIconSvg,
+  crossIconSvg,
+  threeDotsSvg,
+  flagIconSvg,
+  noteIconSvg,
+  sortArrowsSvg,
+  getPinOutlineSvg,
+  getPinnedRedSvg,
+  getSearchIconSvg,
+  DRILL_FILTER_SVGS,
+  MODE_SVG_PATHS,
+  getModeSvg,
+  MODE_ICONS
+} from "./js/icons.js";
 
 // 🚀 CENTRALIZED TCS iON EXAM CONSOLE MOUNT ENGINE (ATOMIC & DRIFT-FREE)
 function mountExamSession(testMeta, questionsList, sectionName = "General") {
@@ -166,75 +97,6 @@ function mountExamSession(testMeta, questionsList, sectionName = "General") {
   renderQuestion(0);
   startExamTimer();
 }
-// 🚀 SYNCHRONOUS LOCAL CALENDAR DATE HELPER (AVOIDS MIDNIGHT TIMEZONE DRIFT)
-function getLocalDateString(d = new Date()) {
-  return new Date(d.getTime() - (d.getTimezoneOffset() * 60000)).toISOString().split("T")[0];
-}
-
-// 🎯 UNIVERSAL ATTEMPT DATE RESOLVER (MEMOIZED FOR ZERO-CPU OVERHEAD)
-const _attemptDateCache = new Map();
-function getAttemptLocalDate(dateVal) {
-  if (!dateVal) return "";
-  const key = String(dateVal);
-  if (_attemptDateCache.has(key)) return _attemptDateCache.get(key);
-  try {
-    const d = new Date(dateVal);
-    if (isNaN(d.getTime())) return "";
-    const resolved = getLocalDateString(d);
-    if (_attemptDateCache.size > 2000) _attemptDateCache.clear();
-    _attemptDateCache.set(key, resolved);
-    return resolved;
-  } catch (e) {
-    return "";
-  }
-}
-
-// 🔀 FAST FISHER-YATES ARRAY SHUFFLER
-function shuffleArray(arr) {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-// 👑 SUNDAY REVISION PROTOCOL HELPER
-function isSunday() {
-  return new Date().getDay() === 0;
-}
-
-const clockSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>`;
-const docSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
-const bookmarkOutlineSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
-const bookmarkFilledSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
-const starIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
-const checkIconSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-const crossIconSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
-const threeDotsSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2.35"></circle><circle cx="12" cy="12" r="2.35"></circle><circle cx="12" cy="19" r="2.35"></circle></svg>`;
-const flagIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`;
-const noteIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
-
-function getPinOutlineSvg(size = 15, isUnpin = false) {
-  const dim = size ? `width="${size}" height="${size}" ` : "";
-  return isUnpin
-    ? `<svg ${dim}viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"></line><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h12"></path><path d="M15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v1"></path></svg>`
-    : `<svg ${dim}viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`;
-}
-
-function getPinnedRedSvg(size = 12, strokeWidth = 1.3) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="#ef4444" stroke="#b91c1c" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/></svg>`;
-}
-
-function getSearchIconSvg(size = 17) {
-  const dim = size ? `width="${size}" height="${size}" ` : "";
-  return `<svg ${dim}viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
-}
-
-// ==========================================================================
-// 3. GLOBAL STATE & APPLICATION ROUTING (LOOP-FREE ROUTING & EXIT ENGINE)
-// ==========================================================================
-const MAIN_TABS = ['viewDashboard', 'viewLibrary', 'viewAnalytics', 'viewProfile'];
 
 let currentCandidate = null, catalogData = [], activeSubject = null, userAttemptHistory = [], userWeakQuestions = [], currentLang = "en";
 let userPlaylists = [], userPlaylistItems = [], dailyPerf = { total_questions_attempted: 0, is_century_hit: false, streak_count: 0, id: null };
@@ -361,41 +223,6 @@ function isSubtopicPinned(subName, topicName) {
 
 function isSetPinned(testId) {
   return pinnedState.sets.includes(String(testId));
-}
-
-function flipReorderElements(container, items, sortedItems, insertBeforeEl = null) {
-  if (!container || !items.length) return;
-  const firstRects = new Map();
-  items.forEach(el => firstRects.set(el, el.getBoundingClientRect()));
-
-  sortedItems.forEach(el => container.insertBefore(el, insertBeforeEl));
-
-  const moved = [];
-  sortedItems.forEach(el => {
-    const first = firstRects.get(el);
-    const last = el.getBoundingClientRect();
-    const dx = first.left - last.left;
-    const dy = first.top - last.top;
-    if (dx !== 0 || dy !== 0) {
-      el.style.transition = "none";
-      el.style.transform = `translate(${dx}px, ${dy}px)`;
-      moved.push(el);
-    }
-  });
-
-  if (moved.length) {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        moved.forEach(el => {
-          el.style.transition = "transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)";
-          el.style.transform = "";
-        });
-      });
-    });
-    setTimeout(() => {
-      moved.forEach(el => { el.style.transition = ""; });
-    }, 300);
-  }
 }
 
 function syncSubtopicPinVisualInPlace(subName, topicName, isNowPinned) {
@@ -828,20 +655,6 @@ if ("serviceWorker" in navigator) {
   }); 
 }
 
-// 🚀 UNIVERSAL BILINGUAL RESOLVER & PARSER
-function resolveBilingualField(raw) {
-  if (raw === null || raw === undefined) return "";
-  if (typeof raw === "object") return raw;
-  const str = String(raw).trim();
-  if (str.startsWith("{") && str.endsWith("}")) {
-    try {
-      return JSON.parse(str);
-    } catch (e) {
-      return str;
-    }
-  }
-  return str;
-}
 
 function getLocalizedText(obj) {
   const parsed = resolveBilingualField(obj);
@@ -5337,7 +5150,6 @@ const STAGE_SORT_OPTIONS = [
   }
 ];
 
-const sortArrowsSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15l5 5 5-5"></path><path d="M7 9l5-5 5 5"></path></svg>`;
 
 function getSortPillLabel(sortKey) {
   const found = STAGE_SORT_OPTIONS.find(o => o.key === sortKey);
@@ -8746,6 +8558,7 @@ function renderQuestion(index, resetSprintTimer = true) {
     if (ov) { ov.classList.remove("open"); ov.style.pointerEvents = "none"; } 
   }
 }
+window.renderQuestion = renderQuestion;
 
 function advanceNextQuestion() {
   if (currentIndex + 1 < testQuestions.length) {
@@ -9185,14 +8998,6 @@ window.filterSolutionsView = function(filterType) {
   renderSolutionsUI();
   animateFilterCardsSlide(document.getElementById("solutionsContainer"), delta);
   centerFilterChipHorizontally(document.querySelector("#solutionsFixedFilterBar .sol-filter-btn.active"));
-};
-const DRILL_FILTER_SVGS = {
-  layers: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`,
-  starred: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`,
-  target: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1" fill="currentColor"></circle></svg>`,
-  wrong: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`,
-  skipped: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>`,
-  marked: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`
 };
 
 function buildWeakBreakdownHtml(w = 0, s = 0, m = 0) {
@@ -10794,7 +10599,7 @@ function buildPracticeSubsetBannerHtml(extraClass = "") {
       <div class="subset-banner-actions">
         <button type="button" class="btn-subset-exit is-back" onclick="exitPracticeSubsetDrill('read')" title="Return to ${returnLabel} (${meta.label})">${backArrowSvg}<span>${returnLabel}</span></button>
         <span class="subset-banner-sep" aria-hidden="true"></span>
-        <button type="button" class="btn-subset-exit is-full" onclick="exitPracticeSubsetDrill(activePracticeMode)" title="Switch to all ${totalCount} questions">All ${totalCount}</button>
+        <button type="button" class="btn-subset-exit is-full" onclick="exitPracticeSubsetDrill('current')" title="Switch to all ${totalCount} questions">All ${totalCount}</button>
       </div>
     </div>
   `;
@@ -10896,6 +10701,7 @@ window.startQuizRemainingDrill = function(targetMode = "quiz") {
 };
 
 window.exitPracticeSubsetDrill = function(targetMode = "read", fromPopState = false) {
+  if (targetMode === "current") targetMode = activePracticeMode;
   if (!fromPopState && history.state?.page === "practice-subset") {
     pendingSubsetExitMode = targetMode;
     history.back();
@@ -11773,27 +11579,6 @@ function setupFlashcardTouchGestures() {
 }
 
 
-// 🚀 CANONICAL 4-MODE VECTOR GLYPHS (SINGLE SOURCE OF TRUTH ACROSS ENTIRE APP)
-const MODE_SVG_PATHS = {
-  read: `<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>`,
-  quiz: `<polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>`,
-  flashcards: `<rect x="3" y="3" width="14" height="14" rx="2" ry="2"></rect><path d="M21 7v12a2 2 0 0 1-2 2H7"></path>`,
-  exam: `<rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line>`
-};
-
-function getModeSvg(modeKey, size = 16) {
-  const norm = (modeKey === "flashcard" || modeKey === "flashcards") ? "flashcards" : (MODE_SVG_PATHS[modeKey] ? modeKey : "read");
-  const clsMap = { read: "glyph-read", quiz: "glyph-quiz", flashcards: "glyph-fc", exam: "glyph-exam" };
-  return `<svg class="mode-glyph ${clsMap[norm]}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${MODE_SVG_PATHS[norm]}</svg>`;
-}
-
-const MODE_ICONS = {
-  read: getModeSvg("read", 16),
-  quiz: getModeSvg("quiz", 16),
-  flashcards: getModeSvg("flashcards", 16),
-  exam: getModeSvg("exam", 16)
-};
-
 function syncCanonicalModeIcons() {
   const mappings = [
     ["#missionBriefingModal .mode-icon-exam", "exam", 19],
@@ -12501,13 +12286,6 @@ function isQuestionStarred(qId) {
   return userStarredQuestionIdSet.has(String(qId));
 }
 
-function escapeHtmlText(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 // ==========================================================================
 // UNIFIED PERSONAL NOTES & RULES ENGINE (QUESTION-LINKED + STANDALONE)
@@ -13103,6 +12881,14 @@ function compileSubjectNotesViewData(subName) {
   return { tel, tagChipsHtml, topicChipsHtml, hasSubFilters, cardsHtml };
 }
 
+window.openNewNoteForActiveSubject = function(subName = "") {
+  openStandaloneNoteSheet(
+    null,
+    subName || activeSubject,
+    activeNotesTopicFilter !== "all" ? activeNotesTopicFilter : ""
+  );
+};
+
 function buildSubjectNotesStageHtml(subName, stageTopBarHtml) {
   const { tel, tagChipsHtml, topicChipsHtml, hasSubFilters, cardsHtml } = compileSubjectNotesViewData(subName);
   const safeSubEnc = encodeURIComponent(subName);
@@ -13125,7 +12911,7 @@ function buildSubjectNotesStageHtml(subName, stageTopBarHtml) {
           <input type="text" id="inputSubNotesSearch" class="yt-filter-search-input" placeholder="Search notes..." value="${escapeHtmlText(activeNotesSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterSubjectNotesSearch(this.value)" />
           <button type="button" id="btnSubNotesSearchClear" class="btn-yt-filter-clear" style="display:${activeNotesSearchQuery ? "inline-flex" : "none"};" onclick="clearSubjectNotesSearch()" title="Clear">✕</button>
         </div>
-        <button type="button" class="btn-notes-ws-new" id="btnSubNotesNew" onclick="openStandaloneNoteSheet(null, decodeURIComponent('${safeSubEnc}'), activeNotesTopicFilter !== 'all' ? activeNotesTopicFilter : '')">${plusSvg}<span>New</span></button>
+        <button type="button" class="btn-notes-ws-new" id="btnSubNotesNew" onclick="openNewNoteForActiveSubject(decodeURIComponent('${safeSubEnc}'))">${plusSvg}<span>New</span></button>
       </div>
     </div>
     <div class="sub-notes-subfilters ${!hasSubFilters ? "is-empty" : ""}" id="subjectNotesSubfilters">
