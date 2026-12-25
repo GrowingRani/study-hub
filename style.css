@@ -883,8 +883,23 @@ body.dark-theme .selection-toast { background: #1e293b; border-color: rgba(56, 1
 
 /* 🎯 PRE-FLIGHT QUESTION SCOPE SELECTOR (REUSES SEGMENTED SLIDING ENGINE) */
 .briefing-scope-bar { display: none; flex-direction: column; gap: 6px; padding: 10px 22px; background: var(--bg-panel); border-bottom: 1px solid var(--border-color); flex-shrink: 0; }
-.briefing-mode-card.is-scope-locked { opacity: 0.46; pointer-events: none; filter: grayscale(0.25); }
-.briefing-mode-card.is-scope-locked .briefing-mode-tag { background: var(--bg-surface-elevated); color: var(--text-muted); border-color: var(--border-color); }
+
+/* 🔒 CRISP FROZEN EXAM STATE (ZERO HEIGHT SHIFT, 1-TAP UNLOCK TO FULL SET) */
+.briefing-mode-card.mode-exam.is-scope-locked { background: var(--bg-surface-elevated); border: 1.5px dashed var(--border-hover); border-left: 3.5px solid var(--border-hover); box-shadow: none; cursor: pointer; }
+.briefing-mode-card.mode-exam.is-scope-locked .mode-icon-exam { background: var(--bg-panel); color: var(--text-muted); border-color: var(--border-color); }
+.briefing-mode-card.mode-exam.is-scope-locked .briefing-mode-tag { background: var(--bg-panel); color: var(--text-muted); border-color: var(--border-color); }
+.briefing-mode-card.mode-exam.is-scope-locked .briefing-mode-title { color: var(--text-secondary); }
+.briefing-mode-card.mode-exam.is-scope-locked .briefing-mode-desc { opacity: 0.72; }
+.briefing-mode-card.mode-exam.is-scope-locked .sprint-pill-group { opacity: 0.34; pointer-events: none; filter: grayscale(0.6); }
+.briefing-mode-card.mode-exam.is-scope-locked .btn-launch-mode { background: transparent; border: none; padding: 0; height: auto; color: var(--text-secondary); font-size: 11.5px; font-weight: 700; transition: color 0.16s ease; }
+
+@media (hover: hover) and (pointer: fine) {
+  .briefing-mode-card.mode-exam.is-scope-locked:hover { transform: none; box-shadow: none; border-color: var(--tcs-blue-border-subtle); border-left-color: var(--tcs-blue-accent); }
+  .briefing-mode-card.mode-exam.is-scope-locked:hover .btn-launch-mode { transform: none; color: var(--tcs-blue-accent); }
+}
+
+
+
 
 /* 🔀 PRE-FLIGHT SESSION PREFERENCES & SLEEK SHUFFLE TOGGLE */
 
@@ -2493,7 +2508,12 @@ body.dark-theme .btn-note-pin-toggle.active { background: rgba(239, 68, 68, 0.18
   .briefing-mode-card.mode-exam .briefing-mode-action { grid-column: 1 / -1 !important; grid-row: 3 !important; margin-top: 8px !important; padding-top: 8px !important; border-top: 1px dashed var(--border-color) !important; justify-content: space-between !important; }
   .briefing-mode-card.mode-exam .btn-launch-mode { color: var(--mode-exam-color) !important; font-weight: 800 !important; }
   .briefing-mode-card.mode-exam .sprint-pill-group { background: var(--bg-panel) !important; }
-  .sprint-opt-pill { padding: 0 6px; font-size: 9.5px; }
+  .briefing-mode-card.mode-exam.is-scope-locked { background: var(--bg-panel) !important; border: 1px dashed var(--border-hover) !important; border-left: 3.5px solid var(--border-hover) !important; }
+  .briefing-mode-card.mode-exam.is-scope-locked:active { background: var(--bg-surface-elevated) !important; border-color: var(--tcs-blue-border-subtle) !important; border-left-color: var(--tcs-blue-accent) !important; }
+  .briefing-mode-card.mode-exam.is-scope-locked .mode-icon-exam { background: var(--bg-surface-elevated) !important; }
+  .briefing-mode-card.mode-exam.is-scope-locked .btn-launch-mode { background: transparent !important; border: none !important; padding: 0 !important; height: auto !important; font-size: 11px !important; font-weight: 700 !important; color: var(--text-secondary) !important; }
+
+
   .sprint-opt-pill[data-sprint="0"].active { background: var(--bg-surface-hover); color: var(--text-main); box-shadow: none; }
 
   .tcs-modal-box { width: 92vw !important; max-width: 92vw !important; margin: auto !important; }

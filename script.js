@@ -1568,7 +1568,7 @@ window.addEventListener("popstate", function(e) {
 
 
   if (closeAllOverlaysAndPopups()) {
-    if (currentActiveView === 'viewPractice' && activePracticeSubset) {
+    if (currentActiveView === 'viewPractice' && activePracticeSubset && !activePracticeSubset.directLaunch) {
       history.pushState({ page: 'practice-subset', view: 'viewPractice', filter: activePracticeSubset.filter }, '', '#practice_subset');
     } else {
       history.pushState({ 
@@ -2996,6 +2996,21 @@ function getWeakSnapshotUniqueCount(snap) {
   return new Set([...snap.wrongSet, ...snap.skippedSet, ...snap.markedSet]).size;
 }
 
+function resetBriefingExamCardState(modal) {
+  const examCard = modal?.querySelector(".briefing-mode-card.mode-exam");
+  if (!examCard) return;
+  examCard.classList.remove("is-scope-locked");
+  examCard.style.opacity = "1";
+  examCard.style.pointerEvents = "auto";
+  examCard.removeAttribute("title");
+  const iconBox = examCard.querySelector(".mode-icon-exam");
+  if (iconBox) iconBox.innerHTML = getModeSvg("exam", 19);
+  const tag = examCard.querySelector(".briefing-mode-tag");
+  if (tag) tag.innerText = isSunday() ? "SUNDAY PROTOCOL" : "TCS SIMULATION";
+  const cta = examCard.querySelector(".btn-launch-mode");
+  if (cta) cta.innerText = "Launch Exam ➔";
+}
+
 function syncBriefingScopeUI() {
   const bar = document.getElementById("briefingScopeBar");
   const modal = document.getElementById("missionBriefingModal");
@@ -3040,9 +3055,19 @@ function syncBriefingScopeUI() {
   if (examCard) {
     const isLocked = activeOpt.key !== "all";
     examCard.classList.toggle("is-scope-locked", isLocked);
+    const iconBox = examCard.querySelector(".mode-icon-exam");
+    if (iconBox) {
+      iconBox.innerHTML = isLocked
+        ? `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`
+        : getModeSvg("exam", 19);
+    }
     const tagEl = examCard.querySelector(".briefing-mode-tag");
     if (tagEl) {
       tagEl.innerText = isLocked ? "FULL SET ONLY" : (isSunday() ? "SUNDAY PROTOCOL" : "TCS SIMULATION");
+    }
+    const ctaEl = examCard.querySelector(".btn-launch-mode");
+    if (ctaEl) {
+      ctaEl.innerText = isLocked ? "Full Set ↺" : "Launch Exam ➔";
     }
   }
 }
@@ -3059,10 +3084,10 @@ function renderBriefingScopeBar(testId, totalCount, weakSnap = null) {
     activeBriefingScopeMeta = null;
     bar.style.display = "none";
     bar.dataset.sig = "";
-    const examCard = document.querySelector("#missionBriefingModal .briefing-mode-card.mode-exam");
-    examCard?.classList.remove("is-scope-locked");
+    resetBriefingExamCardState(document.getElementById("missionBriefingModal"));
     return;
   }
+
 
   const options = [
     { key: "all", label: "Full", icon: DRILL_FILTER_SVGS.layers, count: totalCount, cls: "is-full-opt", tone: "" }
@@ -3147,9 +3172,10 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
 
   const scopeBarEl = document.getElementById("briefingScopeBar");
   if (scopeBarEl) { scopeBarEl.style.display = "none"; scopeBarEl.dataset.sig = ""; }
-  modal.querySelector(".briefing-mode-card.mode-exam")?.classList.remove("is-scope-locked");
+  resetBriefingExamCardState(modal);
 
   renderBriefingAttemptHistory(null);
+
 
   const shufToggle = document.getElementById("toggleShuffleMode");
   if (shufToggle) shufToggle.checked = isShuffleEnabled;
@@ -3366,14 +3392,24 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     renderBriefingAttemptHistory(attempts, maxMarks);
 
     const tidKey = String(testId);
-    const cachedSnap = lastAttemptWeakCache.get(tidKey) || null;
-    renderBriefingScopeBar(testId, qCount, cachedSnap);
+    let resolvedSnap = lastAttemptWeakCache.get(tidKey) || null;
     if (isAtt && !lastAttemptWeakCache.has(tidKey)) {
-      fetchLatestWeakSnapshot(testId).then(snap => {
-        if (scopeSeq !== _briefingScopeFetchSeq || String(activeBriefingTestId) !== tidKey) return;
-        if (snap) renderBriefingScopeBar(testId, qCount, snap);
-      });
+      const fetchPromise = fetchLatestWeakSnapshot(testId);
+      const raced = await Promise.race([
+        fetchPromise.then(snap => ({ done: true, snap })),
+        new Promise(resolve => setTimeout(() => resolve({ done: false, snap: null }), 180))
+      ]);
+      if (scopeSeq !== _briefingScopeFetchSeq || String(activeBriefingTestId) !== tidKey) return;
+      if (raced.done) {
+        resolvedSnap = raced.snap;
+      } else {
+        fetchPromise.then(snap => {
+          if (scopeSeq !== _briefingScopeFetchSeq || String(activeBriefingTestId) !== tidKey) return;
+          if (snap) renderBriefingScopeBar(testId, qCount, snap);
+        });
+      }
     }
+    renderBriefingScopeBar(testId, qCount, resolvedSnap);
   }
 
   modal.style.setProperty("display", "flex", "important");
@@ -3392,17 +3428,7 @@ window.closeMissionBriefingModal = function() {
     modal.style.setProperty("display", "none", "important");
     modal.style.pointerEvents = "none";
     modal.querySelector(".mission-briefing-sheet")?.classList.remove("theme-mistake-briefing");
-
-    // 🚀 Restore Exam card for other sets
-    const examCard = modal.querySelector(".briefing-mode-card.mode-exam");
-    if (examCard) {
-      examCard.classList.remove("is-scope-locked");
-      examCard.style.opacity = "1";
-      examCard.style.pointerEvents = "auto";
-      examCard.removeAttribute("title");
-      const tag = examCard.querySelector(".briefing-mode-tag");
-      if (tag) tag.innerText = "TCS SIMULATION";
-    }
+    resetBriefingExamCardState(modal);
   }
   activeBriefingTestId = null;
 };
@@ -3410,11 +3436,15 @@ window.closeMissionBriefingModal = function() {
 window.executeBriefingMode = function(mode) {
   const tId = activeBriefingTestId;
   const chosenScope = activeBriefingScope || "all";
+  const normalizedMode = (mode === 'flashcard' || mode === 'flashcards') ? 'flashcards' : mode;
+
+  if (tId > 0 && normalizedMode === 'exam' && chosenScope !== "all") {
+    setBriefingScope("all");
+    return;
+  }
+
   closeMissionBriefingModal();
   if (tId === null || tId === undefined) return;
-
-  // Flashcard singular ko plural normalize karein taaki engine crash na ho
-  const normalizedMode = (mode === 'flashcard' || mode === 'flashcards') ? 'flashcards' : mode;
   
   if (tId === -1) {
     launchBoosterMode(normalizedMode);
@@ -3424,13 +3454,13 @@ window.executeBriefingMode = function(mode) {
     launchStarredBankMode(normalizedMode, tId === -5, tId === -7);
   } else {
     if (normalizedMode === 'exam') {
-      if (chosenScope !== "all") return;
       launchAssessment(tId);
     } else {
       launchPracticeMode(tId, normalizedMode, null, chosenScope);
     }
   }
 };
+
 
 // ==========================================================================
 // 8. HOME DECK & PLAYLIST ENGINE (QUANTUM CORE BOOSTER & ANTI-DRIFT ROLLOVER)
