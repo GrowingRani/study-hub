@@ -269,6 +269,7 @@ let libTopicSearchQuery = "";
 let isLibTopicSearchOpen = false;
 let activeSortSheetScope = "dashboard";
 let userFlaggedQuestions = [];
+let userFlaggedQuestionIdSet = new Set();
 let activeFlagTarget = null;
 let userQuestionNotesMap = new Map();
 let userNotesRecordsMap = new Map();
@@ -1273,7 +1274,8 @@ window.addEventListener("DOMContentLoaded", () => {
   document.body.style.overscrollBehaviorY = 'none';
 
   // 🚀 0ms SYNCHRONOUS PWA EXIT GATE (Fixes instant cold-swipe closing)
-  if (!history.state || history.state.page !== 'dashboard') {
+  const hasAuthHash = /access_token=|refresh_token=|type=recovery|error=/.test(window.location.hash);
+  if (!hasAuthHash && (!history.state || history.state.page !== 'dashboard')) {
     history.replaceState({ page: 'exit-gate' }, '', window.location.pathname);
     history.pushState({ page: 'dashboard', view: 'viewDashboard' }, '', '#viewDashboard');
   }
@@ -1440,6 +1442,7 @@ function renderViewDOM(viewId) {
 }
 
 let libraryExplorerDirty = false;
+let libraryHubDirty = false;
 
 function isLibraryExplorerVisible() {
   return Boolean(
@@ -1508,9 +1511,14 @@ window.switchView = function(viewId, pushHistory = true) {
   if (viewId === 'viewProfile') {
     renderProfileFlaggedQueue();
   }
-  if (viewId === 'viewLibrary' && libraryExplorerDirty && isLibraryExplorerVisible()) {
-    libraryExplorerDirty = false;
-    renderTopicSets();
+  if (viewId === 'viewLibrary') {
+    if (libraryExplorerDirty && isLibraryExplorerVisible()) {
+      libraryExplorerDirty = false;
+      renderTopicSets();
+    } else if (libraryHubDirty) {
+      libraryHubDirty = false;
+      renderSubjectHubGrid();
+    }
   }
 
   if (pushHistory) {
@@ -1670,6 +1678,7 @@ window.addEventListener("popstate", function(e) {
     } else if (e.state.view === 'viewLibrary') {
       isMobileLibTopicOpen = Boolean(e.state.page === 'lib-topic' && window.innerWidth <= 768);
       if (document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
+      else if (libraryHubDirty) renderSubjectHubGrid();
     } else if (e.state.view === 'viewProfile') {
       renderProfileFlaggedQueue();
     } else if (e.state.view === 'viewNotes') {
@@ -2247,8 +2256,8 @@ async function initCandidateSession(user) {
     const targetDateEl = document.getElementById("editProfileTargetDate"); if (targetDateEl) targetDateEl.value = currentCandidate.target_exam_date || "";
     const pName = document.getElementById("dashCandidateName"); if (pName) pName.innerText = currentCandidate.full_name || "Candidate";
     const pRoll = document.getElementById("dashCandidateRoll"); if (pRoll) pRoll.innerText = "ROLL: " + (currentCandidate.roll_number || "---");
-    mountDashboard(true);
-  } catch (err) { 
+    mountDashboard();
+  } catch (err) {
     showAuthNotice("Candidate profile load failed: " + err.message); 
     switchView("viewLogin"); 
   }
@@ -2594,10 +2603,7 @@ window.handleCreatePlaylistSubmit = async function(e) {
     
     closeCreatePlaylistModal(); 
     await fetchPlaylistsAndCheckRollover(); 
-    await renderHomePlaylists(); 
-    
-    // 🚀 NEW: नई बनी प्लेलिस्ट को तुरंत साफ़-सुथरे तरीके से Expand (Open) करें
-    autoExpandPlaylistCard(name);
+    if (!autoExpandPlaylistCard(name)) await renderHomePlaylists();
 
     if (selectedTestForPlaylist) {
       openPlaylistBottomSheet(selectedTestForPlaylist);
@@ -2830,8 +2836,7 @@ window.triggerUndoPlaylistDelete = async function() {
     }
 
     await fetchPlaylistsAndCheckRollover();
-    await renderHomePlaylists();
-    autoExpandPlaylistCard(snap.playlist.playlist_name);
+    if (!autoExpandPlaylistCard(snap.playlist.playlist_name)) await renderHomePlaylists();
     showSelectionToast(`Restored "${snap.playlist.playlist_name}"`);
   } catch (err) {
     console.error("Undo playlist delete failed:", err);
@@ -2883,7 +2888,7 @@ window.toggleBriefingAttemptHistory = function() {
   if (btn) btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
 };
 
-function renderBriefingAttemptHistory(attempts, maxMarks = 20, bestScore = 0) {
+function renderBriefingAttemptHistory(attempts, maxMarks = 20) {
   const wrap = document.getElementById("briefingAttemptHistoryWrap");
   const listEl = document.getElementById("briefingAttemptHistoryList");
   const summaryEl = document.getElementById("briefingHistorySummaryLabel");
@@ -3016,7 +3021,6 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
   if (!modal) return;
 
   renderBriefingAttemptHistory(null);
-  syncCanonicalModeIcons();
   const shufToggle = document.getElementById("toggleShuffleMode");
   if (shufToggle) shufToggle.checked = isShuffleEnabled;
   setSprintTimerSetting(selectedSprintSeconds);
@@ -3038,7 +3042,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     const todayStr = getLocalDateString();
     const isBoosterAttempted = userAttemptHistory.some(a => Number(a.test_id) === -1 && getAttemptLocalDate(a.attempt_date) === todayStr);
     const poolLimit = isSun ? 100 : 25;
-    const boosterQuestions = await compileMasteryBoosterPool(poolLimit, false, isSun);
+    const boosterQuestions = await compileMasteryBoosterPool(poolLimit);
     const qCount = boosterQuestions.length;
 
     if (qCount === 0) {
@@ -3229,7 +3233,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     document.getElementById("briefingScoreMeta").innerText = isAtt 
       ? `★ Best: ${bestScore}/${maxMarks} (${Math.round(pct)}%) • ${attempts.length} Att`
       : `★ Best: Untested`;
-    renderBriefingAttemptHistory(attempts, maxMarks, bestScore);
+    renderBriefingAttemptHistory(attempts, maxMarks);
   }
 
   modal.style.setProperty("display", "flex", "important");
@@ -3669,8 +3673,8 @@ function renderHomeDeckSkeleton() {
 }
 
 
-async function mountDashboard(isInitialLoad = false) {
-  const cName = document.getElementById("dashCandidateName"); 
+async function mountDashboard() {
+  const cName = document.getElementById("dashCandidateName");
   if (cName) cName.innerText = currentCandidate?.full_name || "Candidate";
   const rollEl = document.getElementById("dashCandidateRoll"); 
   if (rollEl) rollEl.innerText = "ROLL: " + (currentCandidate?.roll_number || "---");
@@ -4102,7 +4106,7 @@ async function fetchPlaylistsAndCheckRollover() {
 }
 
 // 🚀 UNIFIED CROSS-DEVICE BOOSTER & SUNDAY CRUCIBLE POOL COMPILER (ATOMIC RPC)
-async function compileMasteryBoosterPool(maxLimit = 25, forceRefresh = false, allowAllWeak = false) {
+async function compileMasteryBoosterPool(maxLimit = 25) {
   const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay() === 0);
   const roll = currentCandidate?.roll_number;
   if (!roll) return [];
@@ -4176,7 +4180,7 @@ window.launchBoosterMode = async function(mode = 'exam') {
   const todayStr = getLocalDateString();
   const isBoosterAttempted = userAttemptHistory.some(a => Number(a.test_id) === -1 && getAttemptLocalDate(a.attempt_date) === todayStr);
 
-  let boosterQuestions = await compileMasteryBoosterPool(isSun ? 100 : 25, false, isSun);
+  let boosterQuestions = await compileMasteryBoosterPool(isSun ? 100 : 25);
   if (!boosterQuestions.length) {
     return showAppNoticeModal("Notice", "No Pending Reviews", "You have no pending mistakes or review questions right now.", "⚪", "Dismiss");
   }
@@ -4474,19 +4478,18 @@ async function renderHomePlaylists() {
     const todayStr = getLocalDateString();
     const boosterAttemptedToday = userAttemptHistory.some(a => Number(a.test_id) === -1 && getAttemptLocalDate(a.attempt_date) === todayStr);
     const boosterLimit = isSun ? 100 : 25;
-    const boosterQuestions = await compileMasteryBoosterPool(boosterLimit, false, isSun);
+    const boosterQuestions = await compileMasteryBoosterPool(boosterLimit);
     const qCount = boosterQuestions.length;
     const stripTitle = isSun ? "Sunday Crucible Exam" : "Bonus Mastery Booster";
 
     const sundayTargetQ = isSun ? (qCount > 0 ? Math.min(50, Math.ceil(qCount * 0.70)) : 0) : 100;
-    const sunTargetPre = sundayTargetQ;
     const sunBestPre = isSun
       ? userAttemptHistory
           .filter(a => Number(a.test_id) === -1 && getAttemptLocalDate(a.attempt_date) === todayStr)
           .reduce((max, a) => Math.max(max, (a.total_correct || 0) + (a.total_incorrect || 0)), 0)
       : 0;
     const isTileCompleted = isSun
-      ? Boolean(dailyPerf?.is_century_hit || (sunTargetPre > 0 && sunBestPre >= sunTargetPre))
+      ? Boolean(dailyPerf?.is_century_hit || (sundayTargetQ > 0 && sunBestPre >= sundayTargetQ))
       : boosterAttemptedToday;
 
     const boosterRocketSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"></path><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path></svg>`;
@@ -4511,7 +4514,7 @@ async function renderHomePlaylists() {
       const mistakeCount = boosterQuestions.filter(q => q.isMistake).length;
       const recallCount = qCount - mistakeCount;
       const subText = (isSun && sunBestPre > 0)
-        ? `Incomplete (${sunBestPre}/${sunTargetPre} Qs solved)`
+        ? `Incomplete (${sunBestPre}/${sundayTargetQ} Qs solved)`
         : `${qCount} Due (${mistakeCount} Mistakes • ${recallCount} Recall)`;
       boosterStripHtml = `
         <div class="yt-booster-strip">
@@ -4747,7 +4750,7 @@ async function renderHomePlaylists() {
         </div>
         <div class="yt-folder-list">${folderRowsHtml}</div>
       </aside>
-      <section class="yt-playlist-stage ${shouldSlideInStage ? "stage-slide-in" : ""}" data-playlist-name="${activePl ? activePl.playlist_name.replace(/"/g, "&quot;") : "Playlist"}">
+      <section class="yt-playlist-stage ${shouldSlideInStage ? "stage-slide-in" : ""}" data-playlist-name="${escapeHtmlText(activePl ? activePl.playlist_name : "Playlist")}">
         ${stageHtml}
       </section>
     `;
@@ -5077,16 +5080,17 @@ window.enableLibrarySelectionMode = function(pId, pName) {
 };
 
 function autoExpandPlaylistCard(pName) {
-  if (!pName) return;
+  if (!pName) return false;
   const nameClean = pName.trim().toLowerCase();
   const matched = userPlaylists.find(p => (p.playlist_name || "").trim().toLowerCase() === nameClean);
-  if (!matched) return;
-  activeDashboardPlaylistId = String(matched.id);
+  if (!matched) return false;
   if (window.innerWidth <= 768) {
     openMobilePlaylistStage(matched.id, true);
   } else {
+    activeDashboardPlaylistId = String(matched.id);
     renderHomePlaylists();
   }
+  return true;
 }
 
 const STAGE_SORT_OPTIONS = [
@@ -5393,7 +5397,7 @@ function buildStageTopBarHtml({
       </div>
       <div class="yt-stage-search-wrap ${isOpen ? "open" : ""}" id="${wrapId}">
         ${searchSvg}
-        <input type="text" id="${inputId}" class="yt-stage-search-input" placeholder="${placeholder}" value="${query.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${oninputFn}(this.value)" />
+        <input type="text" id="${inputId}" class="yt-stage-search-input" placeholder="${placeholder}" value="${escapeHtmlText(query)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${oninputFn}(this.value)" />
         <button type="button" class="btn-yt-search-clear" onclick="${closeOnclick}" title="Close Search">✕</button>
       </div>
       <div class="yt-stage-topbar-right">
@@ -5441,7 +5445,7 @@ function buildStageFilterBarHtml({
 
       <div class="yt-filter-search-pill">
         ${searchSvg}
-        <input type="text" id="${deskInputId}" class="yt-filter-search-input" placeholder="Search sets..." value="${safeQuery.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${filterSearchFnName}(this.value)" />
+        <input type="text" id="${deskInputId}" class="yt-filter-search-input" placeholder="Search sets..." value="${escapeHtmlText(safeQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="${filterSearchFnName}(this.value)" />
         <button type="button" class="btn-yt-filter-clear" id="${deskClearId}" style="display:${safeQuery ? "inline-flex" : "none"};" onclick="${clearSearchFnName}()" title="Clear Search">✕</button>
       </div>
     </div>
@@ -5757,12 +5761,10 @@ window.cancelLibrarySelectionMode = async function() {
     showSelectionToast(`✓ ${targetName} queue updated`);
   }
 
-  await fetchPlaylistsAndCheckRollover(); 
-  renderTopicSets(); 
-  await renderHomePlaylists();
-  autoExpandPlaylistCard(targetName);
+  await fetchPlaylistsAndCheckRollover();
+  if (activeSubject) libraryExplorerDirty = true;
+  if (!autoExpandPlaylistCard(targetName)) await renderHomePlaylists();
 };
-
 
 window.toggleDirectStaging = async function(testId, btnEl = null) {
   if (!librarySelectionMode || !targetPlaylistForSelection || !currentCandidate) return;
@@ -7070,6 +7072,7 @@ window.launchCustomMultiSubjectMock = async function() {
 };
 
 function renderSubjectHubGrid(preserveSearchFocus = false) {
+  libraryHubDirty = false;
   const container = document.getElementById("subjectHubContainer"); 
   if (!container) return;
   if (!catalogData.length) return;
@@ -7132,7 +7135,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
         <div class="hub-control-top">
           <div class="hub-search-pill">
             ${searchIconSvg}
-            <input type="text" id="hubSubjectSearchInput" class="hub-search-input" placeholder="Search subjects, topics, or sets..." value="${hubSubjectSearchQuery.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" onfocus="setHubSearchFocusState(true)" onblur="setHubSearchFocusState(false)" onkeydown="if(event.key==='Enter'||event.key==='Escape'){this.blur();}" oninput="filterHubSubjects(this.value)" />
+            <input type="text" id="hubSubjectSearchInput" class="hub-search-input" placeholder="Search subjects, topics, or sets..." value="${escapeHtmlText(hubSubjectSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" onfocus="setHubSearchFocusState(true)" onblur="setHubSearchFocusState(false)" onkeydown="if(event.key==='Enter'||event.key==='Escape'){this.blur();}" oninput="filterHubSubjects(this.value)" />
             <button type="button" class="btn-hub-search-clear" id="btnHubSearchClear" style="display:${hubSubjectSearchQuery.trim() ? "inline-flex" : "none"};" onmousedown="event.preventDefault()" onclick="clearHubSubjectSearch()" title="Clear">✕</button>
           </div>
           <button type="button" id="btnHubViewToggleMob" class="btn-hub-view-single" onclick="toggleSubjectHubViewMode()" title="${viewMode === "compact" ? "Switch to Grid View" : "Switch to List View"}" aria-label="Toggle Subject View">${viewMode === "compact" ? gridIconSvg : listIconSvg}</button>
@@ -7284,7 +7287,7 @@ function renderSubjectHubGrid(preserveSearchFocus = false) {
       .sort((a, b) => String(a.test_title || "").localeCompare(String(b.test_title || ""), undefined, { numeric: true, sensitivity: "base" }));
 
     if (!matchedSubjects.length && !matchedTopics.length && !allMatchedSets.length) {
-      const safeQ = hubSubjectSearchQuery.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const safeQ = escapeHtmlText(hubSubjectSearchQuery.trim());
       container.innerHTML = `<div style="text-align:center; padding:36px 16px; color:var(--text-muted); font-size:13px; font-weight:600;">No subjects, sub-topics, or sets found matching "${safeQ}"</div>`;
       return;
     }
@@ -7780,6 +7783,9 @@ function renderTopicSets() {
   }
 
 
+  const starCountByTopicMap = new Map(
+    (starTel.topicCounts || []).map(tc => [tc.topic.toLowerCase(), tc.count])
+  );
   const topicRowsHtml = topicEntries.map(t => {
     const isDone = t.sets.length > 0 && t.pct >= 100;
     const isActive = activeLibTopicKey === t.topicName;
@@ -7787,7 +7793,7 @@ function renderTopicSets() {
     const thumbPinBadge = isTopicPinned
       ? `<span class="yt-thumb-pin-badge" title="Pinned to Top & Home">${getPinnedRedSvg(10, 1.3)}</span>`
       : "";
-    const topicStarCnt = starTel.topicCounts.find(tc => tc.topic.toLowerCase() === t.topicName.toLowerCase())?.count || 0;
+    const topicStarCnt = starCountByTopicMap.get(t.topicName.toLowerCase()) || 0;
     const starMetaTag = topicStarCnt > 0 ? ` • ⭐ ${topicStarCnt}` : "";
     const safeTopEsc = t.topicName.replace(/'/g, "\\'");
     return `
@@ -8208,7 +8214,7 @@ window.launchSubjectMistakeMode = function(mode = 'quiz') {
       total_duration_minutes: Math.max(3, Math.ceil(qCount * 0.6))
     }, qList, 'Weak Area Clearance');
   } else {
-    currentPracticeContext = { type: 'mistake_bank', forceAll: true };
+    currentPracticeContext = { type: 'mistake_bank' };
     practiceQuestions = qList;
 
     const tEl = document.getElementById("practiceSetTitle");
@@ -8682,8 +8688,8 @@ function renderScorecard() {
     } else if (isOptionMatching(uAns, q.correctAnswer)) { 
       correct++; 
       if (q.id && isQuestionStarred(q.id)) starredCorrectIds.push(String(q.id));
-      statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: st !== 4 }); 
-    } else { 
+      statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: true }); 
+    } else {
       incorrect++; 
       if (q.id) wrongQuestionIds.push(String(q.id));
       statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: false }); 
@@ -8902,9 +8908,9 @@ window.closeExamAndReload = function() {
   // 1. 0ms पर तुरंत डैशबोर्ड / खोली हुई प्लेलिस्ट पर लौटें
   updateHeaderBadges();
   renderRecentHistoryShelf();
-  renderHomePlaylists(); 
-  renderSubjectHubGrid();
-  if (activeSubject) renderTopicSets(); 
+  renderHomePlaylists();
+  libraryHubDirty = true;
+  if (activeSubject) libraryExplorerDirty = true;
   if (isMobilePlaylistStageOpen && window.innerWidth <= 768 && activeDashboardPlaylistId) {
     renderViewDOM('viewDashboard');
     document.body.classList.add("mobile-playlist-active");
@@ -9031,6 +9037,15 @@ function getSolutionsSubsetQuestions(filterType) {
   return list;
 }
 
+function reindexPracticeQuestions(list, applyShuffle = false) {
+  const ordered = applyShuffle ? shuffleArray(list || []) : [...(list || [])];
+  return ordered.map((q, idx) => ({
+    ...q,
+    origQNum: q.origQNum || q.qNum || (idx + 1),
+    qNum: idx + 1
+  }));
+}
+
 window.startSolutionsSubsetDrill = function(filterType, targetMode) {
   const meta = SOLUTIONS_FILTER_META[filterType];
   if (!meta) return;
@@ -9040,14 +9055,7 @@ window.startSolutionsSubsetDrill = function(filterType, targetMode) {
     return showSelectionToast(`No ${meta.label.toLowerCase()} questions to drill`);
   }
 
-  if (isShuffleEnabled) {
-    subset = shuffleArray(subset);
-  }
-  subset = subset.map((q, idx) => ({
-    ...q,
-    origQNum: q.origQNum || q.qNum || (idx + 1),
-    qNum: idx + 1
-  }));
+  subset = reindexPracticeQuestions(subset, isShuffleEnabled);
 
   const fullCount = (testQuestions || []).length;
   const subTitle = activeTest?.title || "Exam Solutions";
@@ -9313,7 +9321,7 @@ function renderAnalyticsTopStats(telemetry) {
 
   // 3. Dynamic Sparklines
   drawSparkline("sparkAccuracy", accTrends.slice(-10), "var(--tcs-blue-accent)");
-  drawSparkline("sparkStreak", Object.keys(attMap).sort((a,b) => new Date(a) - new Date(b)).slice(-10).map(d => attMap[d] || 0), "var(--warning)");
+  drawSparkline("sparkStreak", Object.keys(attMap).sort().slice(-10).map(d => attMap[d] || 0), "var(--warning)");
   drawSparkline("sparkSpeed", speedTrends.slice(-10), "var(--success)");
 }
 
@@ -9820,15 +9828,17 @@ function renderAuditAndRetentionEngines(totals = {}, subStats = {}) {
   const nIncorr = totals.nIncorr || 0;
   const totalQ = totals.totalQ || (nCorr + nIncorr);
 
-  const allMistakes = (typeof userWeakQuestions !== "undefined" && Array.isArray(userWeakQuestions))
-    ? userWeakQuestions.filter(q => (q.times_wrong || 0) > 0)
-    : [];
-  
-  const totalMistakes = allMistakes.length;
-  const masteredMistakes = allMistakes.filter(q => (q.mastery_streak || 0) >= 4).length;
-  const loopMistakes = allMistakes.filter(q => (q.mastery_streak || 0) >= 1 && (q.mastery_streak || 0) < 4).length;
-  const unaddressedMistakes = allMistakes.filter(q => (q.mastery_streak || 0) === 0).length;
-
+  let totalMistakes = 0, masteredMistakes = 0, loopMistakes = 0, unaddressedMistakes = 0;
+  if (Array.isArray(userWeakQuestions)) {
+    for (const q of userWeakQuestions) {
+      if ((q.times_wrong || 0) <= 0) continue;
+      totalMistakes++;
+      const streak = q.mastery_streak || 0;
+      if (streak >= 4) masteredMistakes++;
+      else if (streak >= 1) loopMistakes++;
+      else if (streak === 0) unaddressedMistakes++;
+    }
+  }
   const recoveryRate = totalMistakes > 0 ? Math.round((masteredMistakes / totalMistakes) * 100) : 0;
   const activePipelineRate = totalMistakes > 0 ? Math.min(100, Math.round(((masteredMistakes + loopMistakes) / totalMistakes) * 100)) : 0;
 
@@ -10580,20 +10590,15 @@ window.startReadSubsetDrill = function(filterType, targetMode) {
     return showSelectionToast(filterType === "starred" ? "No starred questions to drill" : "No weak questions to drill");
   }
 
-  if (isShuffleEnabled) {
-    subset = shuffleArray(subset);
-  } else if (filterType === "last_weak") {
+  if (!isShuffleEnabled && filterType === "last_weak") {
     subset.sort((a, b) => {
       const rA = WEAK_PRIORITY_RANK[getReadLastWeakStatus(a.id)] ?? 3;
       const rB = WEAK_PRIORITY_RANK[getReadLastWeakStatus(b.id)] ?? 3;
       return rA !== rB ? rA - rB : ((a.origQNum || a.qNum || 0) - (b.origQNum || b.qNum || 0));
     });
   }
-  subset = subset.map((q, idx) => ({
-    ...q,
-    origQNum: q.origQNum || q.qNum || (idx + 1),
-    qNum: idx + 1
-  }));
+  subset = reindexPracticeQuestions(subset, isShuffleEnabled);
+
 
   const meta = getPracticeSubsetFilterMeta(filterType);
   practiceQuestions = subset;
@@ -10631,11 +10636,7 @@ window.startQuizRemainingDrill = function(targetMode = "quiz") {
         .sort((a, b) => (a.isWrong === b.isWrong ? 0 : (a.isWrong ? -1 : 1)))
         .map(e => e.q);
 
-  nextList = nextList.map((q, idx) => ({
-    ...q,
-    origQNum: q.origQNum || q.qNum || (idx + 1),
-    qNum: idx + 1
-  }));
+  nextList = reindexPracticeQuestions(nextList, false);
 
   const totalCount = activePracticeSubset?.totalCount || practiceFullQuestions.length || practiceQuestions.length;
   const returnReadFilter = activePracticeSubset?.returnReadFilter || (
@@ -11844,9 +11845,7 @@ function syncModeSwitcherSheetUI() {
   if (examDiv) examDiv.style.display = showExam ? "flex" : "none";
   if (examBtn) examBtn.style.display = showExam ? "flex" : "none";
 
-  const scopeChangedFromCurrent =
-    (ctx.isInSubsetNow && modeSwitcherScope === "full") ||
-    (ctx.hasSubset && !ctx.isInSubsetNow && modeSwitcherScope === "full");
+  const scopeChangedFromCurrent = ctx.hasSubset && modeSwitcherScope === "full";
 
   ['read', 'quiz', 'flashcards'].forEach(m => {
     const btn = document.getElementById(`modeBtn_${m}`);
@@ -11859,39 +11858,26 @@ window.setModeSwitcherScope = function(scopeKey) {
   syncModeSwitcherSheetUI();
 };
 
-window.openSolutionsModeSwitcher = function() {
+function openModeSwitcherSheet(origin) {
   const sheet = document.getElementById("practiceModeSwitcherSheet");
   const overlay = document.getElementById("practiceModeSwitcherOverlay");
   const shuffleToggle = document.getElementById("togglePracticeSwitchShuffle");
   if (!sheet || !overlay) return;
 
-  modeSwitcherOrigin = "solutions";
-  modeSwitcherScope = "subset";
+  modeSwitcherOrigin = origin;
+  modeSwitcherScope = origin === "solutions"
+    ? "subset"
+    : (getPracticeSwitcherContext().hasSubset ? "subset" : "full");
   if (shuffleToggle) shuffleToggle.checked = isShuffleEnabled;
   syncModeSwitcherSheetUI();
 
   overlay.style.display = "block";
   overlay.style.pointerEvents = "auto";
   sheet.style.display = "block";
-};
+}
 
-window.openPracticeModeSwitcher = function() {
-  const sheet = document.getElementById("practiceModeSwitcherSheet");
-  const overlay = document.getElementById("practiceModeSwitcherOverlay");
-  const shuffleToggle = document.getElementById("togglePracticeSwitchShuffle");
-  if (!sheet || !overlay) return;
-
-  modeSwitcherOrigin = "practice";
-  const ctx = getPracticeSwitcherContext();
-  modeSwitcherScope = ctx.hasSubset ? "subset" : "full";
-  if (shuffleToggle) shuffleToggle.checked = isShuffleEnabled;
-  syncModeSwitcherSheetUI();
-
-  overlay.style.display = "block";
-  overlay.style.pointerEvents = "auto";
-  sheet.style.display = "block";
-};
-
+window.openSolutionsModeSwitcher = () => openModeSwitcherSheet("solutions");
+window.openPracticeModeSwitcher = () => openModeSwitcherSheet("practice");
 window.closePracticeModeSwitcher = function() {
   const sheet = document.getElementById("practiceModeSwitcherSheet");
   const overlay = document.getElementById("practiceModeSwitcherOverlay");
@@ -11958,14 +11944,7 @@ window.switchActivePracticeMode = function(targetMode) {
         return;
       }
       if (targetMode === activePracticeMode) return;
-      if (isShuffleEnabled) {
-        practiceQuestions = shuffleArray(practiceQuestions);
-      }
-      practiceQuestions = practiceQuestions.map((q, idx) => ({
-        ...q,
-        origQNum: q.origQNum || q.qNum || (idx + 1),
-        qNum: idx + 1
-      }));
+      practiceQuestions = reindexPracticeQuestions(practiceQuestions, isShuffleEnabled);
       window.setPracticeMode(targetMode, { preserveSubset: true });
       return;
     } else {
@@ -11978,14 +11957,7 @@ window.switchActivePracticeMode = function(targetMode) {
   // 4. Standard Full Set Practice Switch
   if (targetMode === activePracticeMode) return;
 
-  if (isShuffleEnabled) {
-    practiceQuestions = shuffleArray(practiceQuestions);
-  }
-  practiceQuestions = practiceQuestions.map((q, idx) => ({
-    ...q,
-    origQNum: q.origQNum || q.qNum || (idx + 1),
-    qNum: idx + 1
-  }));
+  practiceQuestions = reindexPracticeQuestions(practiceQuestions, isShuffleEnabled);
 
   if (currentPracticeContext?.type === "test" && currentPracticeContext.id > 0) {
     recordSetHistory(currentPracticeContext.id, targetMode);
@@ -12106,7 +12078,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     `;
   }).join("");
 
-  // 3. Assemble Card HTML (Review Mode me Star Button Hide Rahega)
+  // 3. Assemble Card HTML (Note, Flag & Star actions across Read, Quiz & Review)
   const card = document.createElement("div");
   card.className = `solution-card ${isSt ? 'card-starred' : ''}`;
   card.id = `${mode}Card_${idx}`;
@@ -12640,25 +12612,13 @@ window.triggerViewNoteQFromMenu = function() {
   if (id) viewNoteQuestion(encodeURIComponent(id));
 };
 
-window.triggerCopyNoteFromMenu = async function() {
+window.triggerCopyNoteFromMenu = function() {
   const id = activeNoteMenuTargetId;
   closeNoteActionMenu();
   const rec = id ? userNotesRecordsMap.get(id) : null;
   if (!rec) return;
   const plainText = `${rec.title ? rec.title + "\n" : ""}${rec.note_text}`;
-  try {
-    await navigator.clipboard.writeText(plainText);
-    showSelectionToast("Note copied to clipboard");
-  } catch (e) {
-    const ta = document.createElement("textarea");
-    ta.value = plainText;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand("copy"); showSelectionToast("Note copied to clipboard"); } catch (err) {}
-    ta.remove();
-  }
+  copyTextToClipboardSafe(plainText, "Note copied to clipboard");
 };
 
 window.triggerDeleteNoteFromMenu = function() {
@@ -14277,7 +14237,7 @@ window.setStarredVaultTopicFilter = function(topicName) {
 
 function isQuestionFlagged(qId) {
   if (!qId) return false;
-  return (userFlaggedQuestions || []).some(f => String(f.question_id) === String(qId));
+  return userFlaggedQuestionIdSet.has(String(qId));
 }
 
 function syncFlagButtonsVisual(qId, flagged) {
@@ -14291,6 +14251,7 @@ async function fetchUserQuestionFlags() {
   if (!currentCandidate?.roll_number) return [];
   const roll = currentCandidate.roll_number;
   userFlaggedQuestions = appStorage.getJSON("cache_question_flags_" + roll, userFlaggedQuestions);
+  userFlaggedQuestionIdSet = new Set((userFlaggedQuestions || []).map(f => String(f.question_id)));
   renderProfileFlaggedQueue();
 
   try {
@@ -14301,6 +14262,7 @@ async function fetchUserQuestionFlags() {
       .order("created_at", { ascending: false });
     if (!error && Array.isArray(data)) {
       userFlaggedQuestions = data;
+      userFlaggedQuestionIdSet = new Set(data.map(f => String(f.question_id)));
       appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
       renderProfileFlaggedQueue();
     }
@@ -14363,7 +14325,7 @@ window.openQuestionFlagSheet = function(mode, idx) {
           </button>
         `).join("")}
       </div>
-      <input type="text" id="inputFlagCustomNote" class="flag-note-input" placeholder="Optional note (e.g. Correct ans is B, or DROP)..." value="${(activeFlagTarget.note || "").replace(/"/g, "&quot;")}" onkeydown="if(event.key==='Enter'){event.preventDefault();submitQuestionFlag();}" />
+      <input type="text" id="inputFlagCustomNote" class="flag-note-input" placeholder="Optional note (e.g. Correct ans is B, or DROP)..." value="${escapeHtmlText(activeFlagTarget.note || "")}" onkeydown="if(event.key==='Enter'){event.preventDefault();submitQuestionFlag();}" />
       <div class="flag-sheet-actions">
         ${existing ? `<button type="button" class="btn-flag-remove" onclick="removeQuestionFlag('${String(q.id)}')">Remove Flag</button>` : ""}
         <button type="button" class="btn-flag-save" onclick="submitQuestionFlag()">${existing ? "Update Flag" : "Save Flag to Profile"}</button>
@@ -14409,6 +14371,7 @@ window.submitQuestionFlag = async function() {
     record,
     ...(userFlaggedQuestions || []).filter(f => String(f.question_id) !== String(record.question_id))
   ];
+  userFlaggedQuestionIdSet.add(String(record.question_id));
   appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
   syncFlagButtonsVisual(record.question_id, true);
   renderProfileFlaggedQueue();
@@ -14433,6 +14396,7 @@ window.removeQuestionFlag = async function(questionId) {
 
   closeQuestionFlagSheet();
   userFlaggedQuestions = (userFlaggedQuestions || []).filter(f => String(f.question_id) !== qIdStr);
+  userFlaggedQuestionIdSet.delete(qIdStr);
   appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
   syncFlagButtonsVisual(qIdStr, false);
   renderProfileFlaggedQueue();
@@ -14533,7 +14497,7 @@ window.verifyFlaggedQuestion = async function(questionId) {
     pendingVerifyQuestionId = String(row.id);
     window.setPracticeMode("read");
   } catch (err) {
-    if (container) container.innerHTML = `<div style="text-align:center; padding:48px 16px; color:var(--danger-dark); font-size:13px; font-weight:700;">⚠️ ${err.message}</div>`;
+    if (container) container.innerHTML = `<div style="text-align:center; padding:48px 16px; color:var(--danger-dark); font-size:13px; font-weight:700;">⚠️ ${escapeHtmlText(err.message)}</div>`;
   }
 };
 
@@ -14630,7 +14594,7 @@ function renderAuditQueueModalBody() {
     </div>
     ${allList.length > 0 ? `
       <div class="audit-queue-controls">
-        <input type="text" id="inputAuditQueueSearch" class="audit-search-input" placeholder="Search subject, topic, set or question..." value="${auditQueueSearchQuery.replace(/"/g, "&quot;")}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterAuditQueueSearch(this.value)" />
+        <input type="text" id="inputAuditQueueSearch" class="audit-search-input" placeholder="Search subject, topic, set or question..." value="${escapeHtmlText(auditQueueSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterAuditQueueSearch(this.value)" />
         <div class="audit-filter-chips">
           <button type="button" class="yt-chip ${auditQueueFilter === "all" ? "active" : ""}" onclick="setAuditQueueFilter('all')">All (${allList.length})</button>
           ${reasonChipsHtml}
