@@ -2885,33 +2885,46 @@ window.confirmDeletePlaylist = async function() {
 // 7. PRE-FLIGHT MISSION BRIEFING CONTROLLER (SUNDAY CRUCIBLE & SPEEDBUMP INTEGRATED)
 // ==========================================================================
 
-window.toggleBriefingAttemptHistory = function() {
+window.toggleBriefingAttemptHistory = function(forceState) {
+  const sheet = document.querySelector("#missionBriefingModal .mission-briefing-sheet");
   const wrap = document.getElementById("briefingAttemptHistoryWrap");
   const btn = document.getElementById("btnToggleBriefingHistory");
-  if (!wrap) return;
-  const isOpen = wrap.classList.toggle("is-open");
-  if (btn) btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  if (!sheet || !wrap) return;
+  const isOpen = typeof forceState === "boolean"
+    ? sheet.classList.toggle("is-history-open", forceState)
+    : sheet.classList.toggle("is-history-open");
+  if (btn) {
+    btn.classList.toggle("is-active", isOpen);
+    btn.setAttribute("aria-expanded", String(isOpen));
+  }
+  wrap.setAttribute("aria-hidden", String(!isOpen));
 };
 
 function renderBriefingAttemptHistory(attempts, maxMarks = 20) {
+  const sheet = document.querySelector("#missionBriefingModal .mission-briefing-sheet");
   const wrap = document.getElementById("briefingAttemptHistoryWrap");
   const listEl = document.getElementById("briefingAttemptHistoryList");
   const summaryEl = document.getElementById("briefingHistorySummaryLabel");
   const deltaBadgeEl = document.getElementById("briefingHistoryDeltaBadge");
   const btn = document.getElementById("btnToggleBriefingHistory");
+  const countEl = document.getElementById("briefingHistoryBtnCount");
   if (!wrap || !listEl) return;
 
-  wrap.classList.remove("is-open");
-  if (btn) btn.setAttribute("aria-expanded", "false");
+  sheet?.classList.remove("is-history-open");
+  wrap.setAttribute("aria-hidden", "true");
+  if (btn) {
+    btn.classList.remove("is-active");
+    btn.setAttribute("aria-expanded", "false");
+  }
 
   if (!Array.isArray(attempts) || attempts.length < 2) {
-    wrap.style.display = "none";
+    if (btn) btn.style.display = "none";
     listEl.innerHTML = "";
     return;
   }
 
   const sortedDesc = [...attempts].sort((a, b) => new Date(b.attempt_date || 0) - new Date(a.attempt_date || 0));
-  const recent = sortedDesc.slice(0, 5);
+  const recent = sortedDesc.slice(0, 8);
   const todayStr = getLocalDateString();
   const fmtNum = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
@@ -2967,13 +2980,16 @@ function renderBriefingAttemptHistory(attempts, maxMarks = 20) {
       </div>
     `;
   }).join("");
+  listEl.scrollTop = 0;
 
   const newestSc = parseFloat(recent[0].score) || 0;
   const oldestShownSc = parseFloat(recent[recent.length - 1].score) || 0;
   const netTrend = Math.round((newestSc - oldestShownSc) * 100) / 100;
 
   if (summaryEl) {
-    summaryEl.innerText = `📈 Attempt History (Last ${recent.length})`;
+    summaryEl.innerText = sortedDesc.length > recent.length
+      ? `Last ${recent.length} of ${sortedDesc.length}`
+      : `${sortedDesc.length} Attempts`;
   }
   if (deltaBadgeEl) {
     if (netTrend > 0) {
@@ -2988,8 +3004,13 @@ function renderBriefingAttemptHistory(attempts, maxMarks = 20) {
     }
   }
 
-  wrap.style.display = "block";
+  if (countEl) countEl.innerText = String(sortedDesc.length);
+  if (btn) {
+    btn.style.display = "inline-flex";
+    btn.title = `Attempt History (${sortedDesc.length} attempts)`;
+  }
 }
+
 
 function getWeakSnapshotUniqueCount(snap) {
   if (!snap) return 0;
@@ -3037,19 +3058,6 @@ function syncBriefingScopeUI() {
     btn.classList.toggle("active", isAct);
     btn.setAttribute("aria-pressed", String(isAct));
   });
-
-  const hintEl = bar.querySelector("#briefingScopeHint");
-  if (hintEl) {
-    const isFull = activeOpt.key === "all";
-    hintEl.setAttribute("data-scope", isFull ? "full" : "subset");
-    hintEl.setAttribute("data-tone", activeOpt.tone || "");
-    const textEl = hintEl.querySelector(".scope-hint-text");
-    if (textEl) {
-      textEl.textContent = isFull
-        ? `ALL ${meta.totalCount} QUESTIONS • EXAM UNLOCKED`
-        : `DRILLING ${activeOpt.count} ${activeOpt.label.toUpperCase()} • EXAM LOCKED`;
-    }
-  }
 
   const examCard = modal.querySelector(".briefing-mode-card.mode-exam");
   if (examCard) {
@@ -3116,12 +3124,9 @@ function renderBriefingScopeBar(testId, totalCount, weakSnap = null) {
           </button>
         `).join("")}
       </div>
-      <div class="scope-micro-hint" id="briefingScopeHint">
-        <span class="scope-hint-dot" aria-hidden="true"></span>
-        <span class="scope-hint-text"></span>
-      </div>
     `;
   }
+
 
   bar.style.display = "flex";
   syncBriefingScopeUI();
@@ -3387,7 +3392,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     document.getElementById("briefingDurationMeta").innerHTML = `${clockSvg} ${durationMins}m`;
     document.getElementById("briefingQuestionsMeta").innerHTML = `${docSvg} ${qCount} Qs`;
     document.getElementById("briefingScoreMeta").innerText = isAtt 
-      ? `★ Best: ${bestScore}/${maxMarks} (${Math.round(pct)}%) • ${attempts.length} Att`
+      ? `★ Best: ${bestScore}/${maxMarks} (${Math.round(pct)}%)`
       : `★ Best: Untested`;
     renderBriefingAttemptHistory(attempts, maxMarks);
 
