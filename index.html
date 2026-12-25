@@ -354,7 +354,6 @@
 
     <!-- 🚀 FLOATING STAGING DOCK (ELEGANT BOTTOM CAPSULE) -->
     <aside id="libraryFloatingDock" class="staging-floating-dock" style="display: none;">
-      <div class="dock-glow-backdrop"></div>
       <div class="dock-content">
         <div class="dock-meta-group">
           <div class="dock-radar-pulse">
@@ -939,6 +938,13 @@
         </div>
       </div>
       <div class="practice-header-right">
+        <button type="button" class="btn-mode-micro-switcher" id="btnSolutionsModeSwitcher" style="display:none;" onclick="openSolutionsModeSwitcher()" title="Drill Filtered Questions">
+          <span id="solutionsModeIconWrap"></span>
+          <span id="solutionsModeScopeCount" class="mode-switcher-scope-count"></span>
+          <svg class="micro-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
         <button type="button" class="theme-toggle-btn btn-ghost icon-btn" title="Toggle Theme">🌙</button>
       </div>
     </header>
@@ -966,6 +972,7 @@
         <!-- 🚀 MICRO-MODE SWITCHER (RIGHT ANCHORED) -->
         <button type="button" class="btn-mode-micro-switcher" id="btnPracticeModeSwitcher" onclick="openPracticeModeSwitcher()" title="Switch Practice Mode">
           <span id="practiceModeIconWrap"></span>
+          <span id="practiceModeScopeCount" class="mode-switcher-scope-count"></span>
           <svg class="micro-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="6 9 12 15 18 9"></polyline>
           </svg>

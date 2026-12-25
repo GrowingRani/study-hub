@@ -1,5 +1,3 @@
-const CACHE_NAME = "exam-portal-v1";
-
 self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
