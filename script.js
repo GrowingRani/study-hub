@@ -63,70 +63,33 @@ import {
   closeQuestionNoteSheet,
   closeNoteActionMenu
 } from "./js/notes.js";
-
-
-
-// 🚀 CENTRALIZED TCS iON EXAM CONSOLE MOUNT ENGINE (ATOMIC & DRIFT-FREE)
-function mountExamSession(testMeta, questionsList, sectionName = "General") {
-  isExamFinished = false;
-  switchView("viewExam", true);
-
-  const sprintSecs = Number(selectedSprintSeconds) || 0;
-  examStartTimestamp = Date.now();
-  activeTest = {
-    id: testMeta.id,
-    title: testMeta.title || "Assessment",
-    subject: testMeta.subject || activeSubject || "General Studies",
-    topic: testMeta.topic || "",
-    sections: Array.isArray(testMeta.sections) ? testMeta.sections : null,
-    total_duration_minutes: testMeta.total_duration_minutes || 15,
-    sprintSeconds: sprintSecs
-  };
-
-  const timerLabelEl = document.querySelector(".industrial-timer-box .timer-label");
-  if (timerLabelEl) timerLabelEl.innerText = sprintSecs > 0 ? "Question Timer" : "Time Remaining";
-  const sprintTrackEl = document.getElementById("sprintTimerTrack");
-  if (sprintTrackEl) sprintTrackEl.style.display = sprintSecs > 0 ? "block" : "none";
-
-  // DOM Header & Title Telemetry
-  const examTitleEl = document.getElementById("examTitle");
-  if (examTitleEl) examTitleEl.innerText = activeTest.title;
-
-  const breadcrumbEl = document.getElementById("subjectLabelBreadcrumb");
-  if (breadcrumbEl) breadcrumbEl.innerText = activeTest.subject;
-
-  const mobileTitleEl = document.getElementById("mobileExamTitle");
-  if (mobileTitleEl) mobileTitleEl.innerText = activeTest.title;
-
-  const rollEl = document.getElementById("examCandidateRoll");
-  if (rollEl) rollEl.innerText = currentCandidate?.roll_number || "---";
-
-  const sectionTabsEl = document.getElementById("sectionTabs");
-  if (sectionTabsEl) {
-    if (activeTest.sections && activeTest.sections.length > 1) {
-      sectionTabsEl.innerHTML = activeTest.sections.map((sec, sIdx) =>
-        `<button type="button" class="section-tab ${sIdx === 0 ? "active-section-tab" : ""}" data-sec-start="${sec.startIndex}" onclick="renderQuestion(${sec.startIndex})">${sec.name} (${sec.count})</button>`
-      ).join("");
-    } else {
-      sectionTabsEl.innerHTML = `<button type="button" class="section-tab active-section-tab">Section 1: ${sectionName} (${questionsList.length} Qs)</button>`;
-    }
-  }
-
-  // Timer & State Teardown
-  timeRemaining = activeTest.total_duration_minutes * 60;
-  testQuestions = questionsList;
-  userResponses = {};
-
-  const qTotalInitEl = document.getElementById("qTotalNumber");
-  if (qTotalInitEl) qTotalInitEl.innerText = ` / ${questionsList.length}`;
-
-  testQuestions.forEach((q, idx) => {
-    userResponses[idx] = { selected: null, status: idx === 0 ? 1 : 0 };
-  });
-
-  renderQuestion(0);
-  startExamTimer();
-}
+import {
+  getSelectedSprintSeconds,
+  setSprintTimerSetting,
+  mountExamSession,
+  fetchTestQuestionsPayload,
+  launchAssessment,
+  abortExamSession,
+  closeAbortExamModal,
+  renderQuestion,
+  advanceNextQuestion,
+  closeExamModal,
+  showExamSummaryModal,
+  closeExamAndReload,
+  setupMobileExamGestures
+} from "./js/exam.js";
+import {
+  getCurrentSolutionsFilter,
+  setCurrentSolutionsFilter,
+  SOLUTIONS_FILTER_META,
+  centerFilterChipHorizontally,
+  animateFilterCardsSlide,
+  getSolutionsSubsetQuestions,
+  reindexPracticeQuestions,
+  filterSolutionsView,
+  startSolutionsSubsetDrill,
+  renderSolutionsUI
+} from "./js/solutions.js";
 
 let currentCandidate = null, catalogData = [], activeSubject = null, userAttemptHistory = [], userWeakQuestions = [], currentLang = "en";
 let userPlaylists = [], userPlaylistItems = [], dailyPerf = { total_questions_attempted: 0, is_century_hit: false, streak_count: 0, id: null };
@@ -136,7 +99,7 @@ function getSystemPlaylist(name) {
 }
 let selectedTestForPlaylist = null, currentThreeDotsTestId = null, activePlaylistMenuTarget = null, pendingDeleteTarget = null, activeSubjectMenuTarget = null;
 let librarySelectionMode = false, targetPlaylistForSelection = null;
-let activeTest = null, testQuestions = [], practiceQuestions = [], currentIndex = 0, userResponses = {}, timeRemaining = 15 * 60, timerInterval = null, isExamFinished = false;
+let activeTest = null, testQuestions = [], practiceQuestions = [], currentIndex = 0, userResponses = {}, isExamFinished = false;
 let alertEngineStarted = false;
 
 // 🚀 RENDER LOCKS & DEBOUNCING FOR PLAYLIST / AUTH ENGINE
@@ -451,34 +414,13 @@ window.jumpToPinnedSubtopic = function(subName, topicName) {
   }
 };
 
-// 🚀 PRE-FLIGHT MISSION BRIEFING, SHUFFLE & SPRINT STATE (DEFAULT: OFF)
+// 🚀 PRE-FLIGHT MISSION BRIEFING & SHUFFLE STATE (DEFAULT: OFF)
 let activeBriefingTestId = null;
 let activeBriefingScope = "all"; // "all" | "last_weak" | "starred"
 let activeBriefingScopeMeta = null;
 let _briefingScopeFetchSeq = 0;
 let activeMistakeChunkIndex = 0;
 let isShuffleEnabled = false;
-let selectedSprintSeconds = 0;
-let sprintQuestionMaxSeconds = 0;
-let examStartTimestamp = 0;
-
-window.setSprintTimerSetting = function(secs) {
-  selectedSprintSeconds = [0, 15, 20, 30].includes(Number(secs)) ? Number(secs) : 0;
-  document.querySelectorAll("#sprintPillGroup .sprint-opt-pill").forEach(btn => {
-    btn.classList.toggle("active", Number(btn.getAttribute("data-sprint")) === selectedSprintSeconds);
-  });
-};
-
-function getSprintQuestionDuration(q, baseSeconds) {
-  const base = Number(baseSeconds) || 0;
-  if (base <= 0 || !q) return { totalSeconds: 0, bufferSeconds: 0 };
-  const qText = getLocalizedText(q.content);
-  const optsText = (q.options || []).map(o => getLocalizedText({ en: o.en || o.text, hi: o.hi })).join(" ");
-  const wordCount = `${qText} ${optsText}`.trim().split(/\s+/).filter(Boolean).length;
-  const extraWords = Math.max(0, wordCount - 15);
-  const bufferSeconds = Math.min(15, Math.floor(extraWords / 12));
-  return { totalSeconds: base + bufferSeconds, bufferSeconds };
-}
 
 // 🚀 IN-MEMORY CACHE & O(1) INDEXES (PREVENTS DUPLICATE RPC & LINEAR SCANS)
 let cachedBoosterPool = null;
@@ -493,7 +435,7 @@ let attemptedTodayTestIdSet = new Set();
 let attemptedTodayDateKey = "";
 let _attemptHistoryPromise = null;
 let _lastAttemptFetchTime = 0;
-let _activeScoreSyncPromise = null;
+
 
 function isSetAttemptedToday(testId) {
   const todayStr = getLocalDateString();
@@ -1111,18 +1053,32 @@ window.addEventListener("DOMContentLoaded", () => {
     currentCandidate: { get: () => currentCandidate, set: (v) => { currentCandidate = v; }, enumerable: true, configurable: true },
     activeSubject: { get: () => activeSubject, set: (v) => { activeSubject = v; }, enumerable: true, configurable: true },
     activeLibTopicKey: { get: () => activeLibTopicKey, set: (v) => { activeLibTopicKey = v; }, enumerable: true, configurable: true },
+    libraryHubDirty: { get: () => libraryHubDirty, set: (v) => { libraryHubDirty = v; }, enumerable: true, configurable: true },
     libraryExplorerDirty: { get: () => libraryExplorerDirty, set: (v) => { libraryExplorerDirty = v; }, enumerable: true, configurable: true },
+    isMobilePlaylistStageOpen: { get: () => isMobilePlaylistStageOpen, set: (v) => { isMobilePlaylistStageOpen = v; }, enumerable: true, configurable: true },
+    activeDashboardPlaylistId: { get: () => activeDashboardPlaylistId, set: (v) => { activeDashboardPlaylistId = v; }, enumerable: true, configurable: true },
     localQuizState: { get: () => localQuizState, set: (v) => { localQuizState = v; }, enumerable: true, configurable: true },
     catalogData: { get: () => catalogData, set: (v) => { catalogData = v; }, enumerable: true, configurable: true },
     catalogMap: { get: () => catalogMap, set: (v) => { catalogMap = v; }, enumerable: true, configurable: true },
     catalogBySubjectMap: { get: () => catalogBySubjectMap, set: (v) => { catalogBySubjectMap = v; }, enumerable: true, configurable: true },
+    userAttemptHistory: { get: () => userAttemptHistory, set: (v) => { userAttemptHistory = v; }, enumerable: true, configurable: true },
     userWeakQuestions: { get: () => userWeakQuestions, set: (v) => { userWeakQuestions = v; }, enumerable: true, configurable: true },
     userStarredQuestions: { get: () => userStarredQuestions, set: (v) => { userStarredQuestions = v; }, enumerable: true, configurable: true },
     dailyPerf: { get: () => dailyPerf, set: (v) => { dailyPerf = v; }, enumerable: true, configurable: true },
+    cachedBoosterPool: { get: () => cachedBoosterPool, set: (v) => { cachedBoosterPool = v; }, enumerable: true, configurable: true },
+    lastAttemptWeakCache: { get: () => lastAttemptWeakCache, enumerable: true, configurable: true },
     _questionHydrationCache: { get: () => _questionHydrationCache, enumerable: true, configurable: true },
+    activeTest: { get: () => activeTest, set: (v) => { activeTest = v; }, enumerable: true, configurable: true },
+    currentIndex: { get: () => currentIndex, set: (v) => { currentIndex = v; }, enumerable: true, configurable: true },
+    userResponses: { get: () => userResponses, set: (v) => { userResponses = v; }, enumerable: true, configurable: true },
+    isExamFinished: { get: () => isExamFinished, set: (v) => { isExamFinished = v; }, enumerable: true, configurable: true },
+    isShuffleEnabled: { get: () => isShuffleEnabled, set: (v) => { isShuffleEnabled = v; }, enumerable: true, configurable: true },
     flashcardDeck: { get: () => flashcardDeck, set: (v) => { flashcardDeck = v; }, enumerable: true, configurable: true },
     testQuestions: { get: () => testQuestions, set: (v) => { testQuestions = v; }, enumerable: true, configurable: true },
     practiceQuestions: { get: () => practiceQuestions, set: (v) => { practiceQuestions = v; }, enumerable: true, configurable: true },
+    practiceFullQuestions: { get: () => practiceFullQuestions, set: (v) => { practiceFullQuestions = v; }, enumerable: true, configurable: true },
+    practiceBaseMetaSub: { get: () => practiceBaseMetaSub, set: (v) => { practiceBaseMetaSub = v; }, enumerable: true, configurable: true },
+    activePracticeSubset: { get: () => activePracticeSubset, set: (v) => { activePracticeSubset = v; }, enumerable: true, configurable: true },
     currentPracticeContext: { get: () => currentPracticeContext, set: (v) => { currentPracticeContext = v; }, enumerable: true, configurable: true },
     pendingVerifyQuestionId: { get: () => pendingVerifyQuestionId, set: (v) => { pendingVerifyQuestionId = v; }, enumerable: true, configurable: true }
   });
@@ -1133,7 +1089,7 @@ window.addEventListener("DOMContentLoaded", () => {
     getSetScoreMeta,
     hydrateStarredQuestionIds,
     mountExamSession,
-    setSprintTimerSetting: (secs) => window.setSprintTimerSetting(secs),
+    setSprintTimerSetting,
     showAppNoticeModal: (...args) => window.showAppNoticeModal(...args),
     showSelectionToast: (...args) => window.showSelectionToast(...args),
     getLocalizedText,
@@ -1154,7 +1110,19 @@ window.addEventListener("DOMContentLoaded", () => {
     openAnchoredPopupMenu,
     closeAnchoredPopupMenu,
     closeAllOverlaysAndPopups,
-    renderViewDOM
+    renderViewDOM,
+    recordSetHistory: (...args) => window.recordSetHistory(...args),
+    isQuestionStarred,
+    normalizeWeakSnapshot,
+    rebuildDataIndexes,
+    isSetPinned,
+    togglePinSet: (...args) => window.togglePinSet(...args),
+    syncMistakeBank,
+    renderRecentHistoryShelf,
+    renderHomePlaylists,
+    fetchPlaylistsAndCheckRollover,
+    fetchStudentAnalytics,
+    buildQuestionCardDOM
   });
 
 
@@ -1581,65 +1549,7 @@ window.addEventListener("popstate", function(e) {
   }
 });
 
-function setupMobileExamGestures() {
-  const panel = document.querySelector(".tcs-side-panel");
-  const examWorkspace = document.querySelector(".question-workspace");
-  if (!panel || !examWorkspace) return;
 
-  if (!document.getElementById("paletteGrabHandle")) {
-    const h = document.createElement("div");
-    h.id = "paletteGrabHandle";
-    h.style.cssText = "width: 44px; height: 5px; background: var(--border-color); border-radius: 4px; margin: 8px auto 4px auto; flex-shrink: 0; cursor: grab;";
-    panel.insertBefore(h, panel.firstChild);
-  }
-
-  // 1. Palette Drawer Pull-Down is handled by universal initBottomSheetSwipeDismiss()
-
-  // 2. 🚀 Edge-Safe Center-Only Horizontal Swipe Navigation
-
-  let touchStartX = 0, touchStartY = 0, touchStartTime = 0;
-  const EDGE_DEADZONE = 30; // Kinare ke 30px me swipe disable rahega (OS back gesture safe)
-  const SWIPE_THRESHOLD = 50; // Minimum drag distance
-  const MAX_PERPENDICULAR = 45; // Vertical scrolling ke waqt horizontal swipe lock rahega
-
-  examWorkspace.addEventListener("touchstart", (e) => {
-    if (window.innerWidth > 768 || isExamFinished) return;
-    const touch = e.touches[0];
-    touchStartX = touch.clientX;
-    touchStartY = touch.clientY;
-    touchStartTime = Date.now();
-  }, { passive: true });
-
-  examWorkspace.addEventListener("touchend", (e) => {
-    if (window.innerWidth > 768 || isExamFinished || !testQuestions.length) return;
-    const touch = e.changedTouches[0];
-    const diffX = touch.clientX - touchStartX;
-    const diffY = touch.clientY - touchStartY;
-    const duration = Date.now() - touchStartTime;
-
-    // Edge check: Agar touch screen ke bilkul kinare se start hua toh ignore karein (OS Back Safe)
-    if (touchStartX <= EDGE_DEADZONE || touchStartX >= (window.innerWidth - EDGE_DEADZONE)) return;
-
-    // Fast horizontal swipe check
-    if (Math.abs(diffX) >= SWIPE_THRESHOLD && Math.abs(diffY) <= MAX_PERPENDICULAR && duration <= 400) {
-      if (diffX < 0) {
-        // Swipe Left -> Next Question
-        if (currentIndex + 1 < testQuestions.length) {
-          if (activeTest?.sprintSeconds > 0 && userResponses[currentIndex]) {
-            userResponses[currentIndex].status = (userResponses[currentIndex].selected !== null) ? 2 : 1;
-            userResponses[currentIndex].locked = true;
-          }
-          renderQuestion(currentIndex + 1);
-        }
-      } else {
-        // Swipe Right -> Previous Question (Blocked if locked in Sprint Mode)
-        if (currentIndex - 1 >= 0 && !(activeTest?.sprintSeconds > 0 && userResponses[currentIndex - 1]?.locked)) {
-          renderQuestion(currentIndex - 1);
-        }
-      }
-    }
-  }, { passive: true });
-}
 
 const filterTabScrollMemory = { solutions: {}, read: {}, quiz: {} };
 
@@ -1657,12 +1567,13 @@ function getSwipeFilterContext(view) {
     return {
       scope: "solutions",
       tabs: ["all", "priority", "wrong", "skipped", "marked"],
-      currentTab: currentSolutionsFilter,
+      currentTab: getCurrentSolutionsFilter(),
       scrollEl,
       slideEl: scrollEl,
       applyFn: (tab) => filterSolutionsView(tab)
     };
   }
+
 
   if (view === "practice") {
     const scrollEl = document.getElementById("practiceContainer");
@@ -3062,7 +2973,7 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
 
   const shufToggle = document.getElementById("toggleShuffleMode");
   if (shufToggle) shufToggle.checked = isShuffleEnabled;
-  setSprintTimerSetting(selectedSprintSeconds);
+  setSprintTimerSetting(getSelectedSprintSeconds());
   const examTagEl = modal.querySelector(".briefing-mode-card.mode-exam .briefing-mode-tag");
   if (examTagEl && testId !== -1) {
     examTagEl.innerText = isSun ? "SUNDAY PROTOCOL" : "TCS SIMULATION";
@@ -7986,915 +7897,6 @@ window.launchStarredBankMode = async function(mode = "read", isTopicScoped = fal
   }
 };
 
-// 🚀 UNIFIED QUESTION SET LOADER (SHARED BY EXAM & PRACTICE ENGINES)
-async function fetchTestQuestionsPayload(testId) {
-  const setCat = catalogMap.get(String(testId));
-  let tInfo = setCat ? { id: testId, title: setCat.test_title, total_duration_minutes: setCat.total_duration_minutes } : null;
-  if (!tInfo) {
-    const { data: fetchedTest, error: tErr } = await supabaseClient.from("tests").select("id, title, total_duration_minutes").eq("id", testId).maybeSingle();
-    if (tErr || !fetchedTest) throw new Error("Test details missing.");
-    tInfo = fetchedTest;
-  }
-
-  const testSubject = (setCat?.subject || activeSubject || "General Studies").trim();
-  const testTopic = (setCat?.topic || "").trim();
-  const { data: sections, error: sErr } = await supabaseClient.from("test_sections").select("id, section_name").eq("test_id", testId).limit(1);
-  if (sErr || !sections?.length) throw new Error("Sections not configured.");
-
-  const { data: qData, error: qErr } = await supabaseClient
-    .from("test_section_questions")
-    .select(`question_number, questions (id, content, options, correct_answer, explanation)`)
-    .eq("section_id", sections[0].id)
-    .order("question_number", { ascending: true });
-  if (qErr || !qData?.length) throw new Error("Questions payload empty.");
-
-  let questions = qData.map(item => {
-    const q = Array.isArray(item.questions) ? item.questions[0] : item.questions;
-    if (!q) return null;
-    const opts = parseQuestionOptions(q.options);
-    return {
-      qNum: item.question_number,
-      id: q.id,
-      subject: testSubject,
-      topic: testTopic,
-      testId: testId,
-      testTitle: tInfo.title || "",
-      content: q.content,
-      options: opts,
-      correctAnswer: getNormalizedCorrectAnswerId(q.correct_answer, opts),
-      explanation: q.explanation
-    };
-  }).filter(Boolean);
-
-  if (isShuffleEnabled) {
-    questions = shuffleArray(questions);
-  }
-  questions.forEach((q, idx) => { q.qNum = idx + 1; });
-  return { testInfo: tInfo, subject: testSubject, topic: testTopic, sectionName: sections[0].section_name || "General", questions };
-}
-
-let _examLaunchSeq = 0;
-
-window.launchAssessment = async function(testId) {
-  const launchSeq = ++_examLaunchSeq;
-  recordSetHistory(testId, "exam");
-  isExamFinished = false;
-  switchView("viewExam", true);
-  const pLine = document.getElementById("examProgressLine"), cBox = document.getElementById("questionContent"), rEl = document.getElementById("examCandidateRoll");
-  if (pLine) pLine.style.width = "0%";
-  if (cBox) cBox.innerText = "Configuring assessment runtime...";
-  if (rEl) rEl.innerText = currentCandidate?.roll_number || "---";
-
-  try {
-    const payload = await fetchTestQuestionsPayload(testId);
-    if (launchSeq !== _examLaunchSeq || document.getElementById("viewExam")?.style.display !== "flex") return;
-    mountExamSession({
-      id: payload.testInfo.id,
-      title: payload.testInfo.title || "Assessment",
-      subject: payload.subject,
-      topic: payload.topic,
-      total_duration_minutes: payload.testInfo.total_duration_minutes || 15
-    }, payload.questions, payload.sectionName);
-  } catch (err) {
-    if (launchSeq !== _examLaunchSeq || document.getElementById("viewExam")?.style.display !== "flex") return;
-    showAppNoticeModal("Assessment Error", "Cannot Launch Exam", err.message, "⚠️", "Back to Home", () => switchView("viewDashboard"));
-  }
-};
-
-window.abortExamSession = () => toggleModalDOM("abortExamModal", true);
-window.closeAbortExamModal = () => toggleModalDOM("abortExamModal", false);
-
-window.executeAbortExam = function() { 
-  closeAbortExamModal(); 
-  if (timerInterval) clearInterval(timerInterval); 
-  isExamFinished = true; 
-  setSprintTimerSetting(0);
-  userResponses = {};
-  activeTest = null;
-  history.back(); 
-};
-
-function updateExamTimerDisplay() {
-  const f = `${String(Math.floor(timeRemaining / 60)).padStart(2, "0")}:${String(timeRemaining % 60).padStart(2, "0")}`;
-  const dEl = document.getElementById("timerDisplay");
-  if (dEl) dEl.innerText = f;
-  const mEl = document.getElementById("mobileTimerDisplay");
-  if (mEl) mEl.innerText = f;
-
-  if (activeTest?.sprintSeconds > 0 && sprintQuestionMaxSeconds > 0) {
-    const fill = document.getElementById("sprintTimerFill");
-    if (fill) {
-      const pct = Math.max(0, Math.min(100, (timeRemaining / sprintQuestionMaxSeconds) * 100));
-      fill.style.width = `${pct}%`;
-      fill.classList.toggle("sprint-warn", pct <= 45 && pct > 25);
-      fill.classList.toggle("sprint-danger", pct <= 25);
-    }
-  }
-}
-
-function renderQuestion(index, resetSprintTimer = true) {
-  if (!testQuestions[index]) return;
-  if (activeTest?.sprintSeconds > 0 && userResponses[index]?.locked) return;
-  currentIndex = index;
-  const q = testQuestions[index], st = userResponses[index]; 
-  if (st.status === 0) st.status = 1;
-
-  const bufTag = document.getElementById("sprintReadBufferTag");
-  if (activeTest?.sprintSeconds > 0) {
-    const dur = getSprintQuestionDuration(q, activeTest.sprintSeconds);
-    if (resetSprintTimer) {
-      sprintQuestionMaxSeconds = dur.totalSeconds;
-      timeRemaining = dur.totalSeconds;
-    }
-    if (bufTag) {
-      if (dur.bufferSeconds > 0) {
-        bufTag.innerText = `+${dur.bufferSeconds}s Read`;
-        bufTag.style.display = "inline-flex";
-      } else {
-        bufTag.style.display = "none";
-      }
-    }
-    updateExamTimerDisplay();
-  } else if (bufTag) {
-    bufTag.style.display = "none";
-  }
-  const pLine = document.getElementById("examProgressLine"); 
-  if (pLine) pLine.style.width = `${((index + 1) / testQuestions.length) * 100}%`;
-  if (activeTest?.id === -6 && q.subject) {
-    const bc = document.getElementById("subjectLabelBreadcrumb");
-    if (bc) bc.innerText = q.subject;
-    if (activeTest.sections && activeTest.sections.length > 1) {
-      const tabs = document.querySelectorAll("#sectionTabs .section-tab");
-      tabs.forEach((tab, sIdx) => {
-        const sec = activeTest.sections[sIdx];
-        const isCurrent = sec && index >= sec.startIndex && index < (sec.startIndex + sec.count);
-        tab.classList.toggle("active-section-tab", Boolean(isCurrent));
-      });
-    }
-  }
-  document.getElementById("qDisplayNumber").innerText = q.qNum;
-  const qTotalEl = document.getElementById("qTotalNumber");
-  if (qTotalEl) qTotalEl.innerText = `/${testQuestions.length}`;
-  document.getElementById("questionContent").innerText = getLocalizedText(q.content);
-  const optBox = document.getElementById("optionsContainer"); 
-  if (!optBox) return; 
-  optBox.innerHTML = "";
-  (q.options || []).forEach(opt => {
-    const row = document.createElement("label"); 
-    row.className = "option-row";
-    const radio = document.createElement("input"); 
-    radio.type = "radio"; 
-    radio.name = "currentOpt"; 
-    radio.value = String(opt.id);
-    if (st.selected === String(opt.id)) radio.checked = true;
-    radio.onchange = () => { userResponses[currentIndex].selected = String(opt.id); };
-    const span = document.createElement("span"); 
-    span.innerText = getLocalizedText({ en: opt.en || opt.text, hi: opt.hi });
-    row.appendChild(radio); 
-    row.appendChild(span); 
-    optBox.appendChild(row);
-  });
-  renderPaletteGrid(); 
-  updateStatusMatrix();
-  if (window.innerWidth <= 768) { 
-    document.querySelector(".tcs-side-panel")?.classList.remove("open"); 
-    const ov = document.getElementById("paletteOverlay"); 
-    if (ov) { ov.classList.remove("open"); ov.style.pointerEvents = "none"; } 
-  }
-}
-window.renderQuestion = renderQuestion;
-
-function advanceNextQuestion() {
-  if (currentIndex + 1 < testQuestions.length) {
-    renderQuestion(currentIndex + 1);
-  } else if (activeTest?.sprintSeconds > 0) {
-    if (timerInterval) clearInterval(timerInterval);
-    renderPaletteGrid();
-    updateStatusMatrix();
-    showExamSummaryModal();
-  } else {
-    renderPaletteGrid(); 
-    updateStatusMatrix(); 
-    document.querySelector(".tcs-side-panel")?.classList.add("open");
-    const ov = document.getElementById("paletteOverlay"); 
-    if (ov && window.innerWidth <= 768) { 
-      ov.classList.add("open"); 
-      ov.style.pointerEvents = "auto"; 
-    }
-  }
-}
-
-function updateStatusMatrix() {
-  let ans = 0, nAns = 0, nVis = 0, rev = 0, aRev = 0;
-  Object.values(userResponses).forEach(r => { 
-    if (r.status === 0) nVis++; 
-    else if (r.status === 1) nAns++; 
-    else if (r.status === 2) ans++; 
-    else if (r.status === 3) rev++; 
-    else if (r.status === 4) aRev++; 
-  });
-  ["cntAnswered", "cntNotAnswered", "cntNotVisited", "cntReview", "cntAnsReview"].forEach((id, i) => { 
-    const el = document.getElementById(id); 
-    if (el) el.innerText = [ans, nAns, nVis, rev, aRev][i]; 
-  });
-}
-
-function startExamTimer() {
-  if (timerInterval) clearInterval(timerInterval);
-  updateExamTimerDisplay(); 
-  timerInterval = setInterval(() => { 
-    if (timeRemaining <= 0) {
-      if (activeTest?.sprintSeconds > 0) {
-        const resp = userResponses[currentIndex];
-        if (resp) {
-          resp.status = (resp.selected !== null) ? (resp.status === 4 ? 4 : 2) : 1;
-          resp.locked = true;
-        }
-        if (currentIndex + 1 < testQuestions.length) {
-          renderQuestion(currentIndex + 1);
-        } else {
-          clearInterval(timerInterval);
-          renderPaletteGrid();
-          updateStatusMatrix();
-          showExamSummaryModal();
-        }
-        return;
-      }
-      clearInterval(timerInterval); 
-      showExamSummaryModal(); 
-      return; 
-    } 
-    timeRemaining--; 
-    updateExamTimerDisplay(); 
-  }, 1000);
-}
-
-window.closeExamModal = function() { 
-  const m = document.getElementById("submitModalContainer"); 
-  if (m) { m.className = ""; m.innerHTML = ""; m.style.cssText = "display: none !important;"; } 
-};
-
-window.showExamSummaryModal = function() {
-  let ans = 0, nAns = 0, nVis = 0, rev = 0, aRev = 0;
-  Object.values(userResponses).forEach(r => { 
-    if (r.status === 0) nVis++; 
-    else if (r.status === 1) nAns++; 
-    else if (r.status === 2) ans++; 
-    else if (r.status === 3) rev++; 
-    else if (r.status === 4) aRev++; 
-  });
-  const isSprintDone = activeTest?.sprintSeconds > 0 && Object.values(userResponses).every(r => r.locked);
-  let modal = document.getElementById("submitModalContainer");
-  if (!modal) { 
-    modal = document.createElement("div"); 
-    modal.id = "submitModalContainer"; 
-    document.body.appendChild(modal); 
-  }
-  modal.className = "tcs-modal-overlay"; 
-  modal.style.setProperty("display", "flex", "important");
-  modal.innerHTML = `
-    <div class="tcs-modal-box">
-      <div class="tcs-modal-header">${isSprintDone ? `Sprint Completed (${activeTest.sprintSeconds}s/Q)` : "Exam Final Summary"}</div>
-      <div class="tcs-modal-body">
-        ${activeTest?.sprintSeconds > 0 ? `<div style="font-size:11.5px; color:var(--tcs-blue-accent); background:var(--tcs-blue-bg-subtle); border:1px solid var(--tcs-blue-border-subtle); padding:7px 10px; border-radius:6px; text-align:center; font-weight:700; margin-bottom:12px;">⚡ Sprint Mode Active • Mistake Vault Shielded</div>` : ""}
-        <table class="modal-summary-table">
-          <thead><tr><th>Status Category</th><th>Total Count</th></tr></thead>
-          <tbody>
-            <tr><td>Total Questions</td><td>${testQuestions.length}</td></tr>
-            <tr><td>Answered</td><td style="color:var(--success-dark); font-weight:bold;">${ans}</td></tr>
-            <tr><td>Not Answered</td><td style="color:var(--danger-dark); font-weight:bold;">${nAns}</td></tr>
-            <tr><td>Marked for Review</td><td style="color:var(--c-review); font-weight:bold;">${rev}</td></tr>
-            <tr><td>Answered & Marked for Review</td><td style="color:var(--c-review); font-weight:bold;">${aRev}</td></tr>
-            <tr><td>Not Visited</td><td>${nVis}</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="tcs-modal-footer">
-        ${isSprintDone ? "" : `<button type="button" class="tcs-btn btn-secondary" onclick="closeExamModal()">Back to Exam</button>`}
-        <button type="button" class="tcs-btn btn-submit" id="btnConfirmSubmit" onclick="confirmAndFinishExam()">Confirm & Submit</button>
-      </div>
-    </div>`;
-};
-
-window.confirmAndFinishExam = function() { 
-  const btn = document.getElementById("btnConfirmSubmit"); 
-  if (btn) { btn.innerText = "Submitting..."; btn.disabled = true; } 
-  if (timerInterval) clearInterval(timerInterval); 
-  renderScorecard(); 
-};
-
-// 🚀 CRITICAL FIX: INSTANT IN-MEMORY TELEMETRY RECORDING & ZERO-LAG UNIQUE ATTEMPT SYNC
-function renderScorecard() {
-  if (isExamFinished) return;
-  isExamFinished = true;
-  let correct = 0, incorrect = 0, unattempted = 0, statsPayload = [];
-  const starredCorrectIds = [];
-  const wrongQuestionIds = [];
-  const skippedQuestionIds = [];
-  const markedQuestionIds = [];
-  testQuestions.forEach((q, idx) => {
-    const uAns = userResponses[idx]?.selected, st = userResponses[idx]?.status;
-    const qSubj = q.subject || activeTest?.subject || activeSubject || "General Studies";
-    if (q.id && (st === 3 || st === 4)) markedQuestionIds.push(String(q.id));
-
-    if (!uAns) { 
-      unattempted++; 
-      if (q.id) skippedQuestionIds.push(String(q.id));
-      // ⏭️ Skipped सवालों को Mistake Bank में नहीं भेजेंगे (Zero Flood & Streak Safe)
-    } else if (isOptionMatching(uAns, q.correctAnswer)) { 
-      correct++; 
-      if (q.id && isQuestionStarred(q.id)) starredCorrectIds.push(String(q.id));
-      statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: true }); 
-    } else {
-      incorrect++; 
-      if (q.id) wrongQuestionIds.push(String(q.id));
-      statsPayload.push({ student_roll: currentCandidate.roll_number, subject: qSubj, question_id: q.id, question_data: q, isCorrect: false }); 
-    }
-  });
-  const weakSnapshot = activeTest.id > 0 ? { w: wrongQuestionIds, s: skippedQuestionIds, m: markedQuestionIds } : null;
-
-  if (activeTest.id > 0) {
-    lastAttemptWeakCache.set(String(activeTest.id), normalizeWeakSnapshot(weakSnapshot));
-  }
-  window._pendingExamMasteredStarIds = Array.from(new Set(starredCorrectIds));
-
-  const isSprintSession = Boolean(activeTest?.sprintSeconds > 0);
-  setSprintTimerSetting(0);
-  const actuallyAttemptedThisExam = correct + incorrect;
-  const score = (correct * 2.00) - (incorrect * 0.50);
-  const tSecs = isSprintSession
-    ? Math.max(1, Math.round((Date.now() - examStartTimestamp) / 1000))
-    : Math.max(0, ((activeTest.total_duration_minutes || 15) * 60) - timeRemaining);
-  const tMins = Math.ceil(tSecs / 60);
-  const nowIso = new Date().toISOString();
-
-  const localAttemptRecord = {
-    test_id: activeTest.id,
-    score: score,
-    total_correct: correct,
-    total_incorrect: incorrect,
-    time_spent_seconds: tSecs,
-    attempt_date: nowIso
-  };
-  userAttemptHistory.unshift(localAttemptRecord);
-  if (currentCandidate?.roll_number) {
-    appStorage.setJSON("cache_attempt_history_" + currentCandidate.roll_number, userAttemptHistory);
-  }
-  rebuildDataIndexes();
-
-  const isSun = isSunday();
-  const isCrucible = (activeTest.id === -1);
-  const isRegular = (activeTest.id > 0 || activeTest.id === -6);
-
-  let hit = false;
-  let shouldIncrementStreak = false;
-  let requiredSundayAttempts = 0;
-
-  // 🚀 0ms SYNCHRONOUS UNIQUE TELEMETRY UPDATE
-  if (activeTest.id > 0 || activeTest.id === -6 || (activeTest.id === -1 && isSun)) {
-    const todayStr = getLocalDateString();
-    const prevAttemptsOfThisSetToday = userAttemptHistory.filter(a => 
-      String(a.test_id) === String(activeTest.id) && 
-      getAttemptLocalDate(a.attempt_date) === todayStr
-    );
-    const isRetakeToday = (activeTest.id > 0 || (activeTest.id === -1 && isSun)) && prevAttemptsOfThisSetToday.length > 1;
-
-    let incrementalAttempted = actuallyAttemptedThisExam;
-    let incrementalCorrect = correct;
-
-    if (isRetakeToday) {
-      const prevBestAttempted = Math.max(...prevAttemptsOfThisSetToday.slice(1).map(a => (a.total_correct || 0) + (a.total_incorrect || 0)), 0);
-      const prevBestCorrect = Math.max(...prevAttemptsOfThisSetToday.slice(1).map(a => (a.total_correct || 0)), 0);
-
-      incrementalAttempted = Math.max(0, actuallyAttemptedThisExam - prevBestAttempted);
-      incrementalCorrect = Math.max(0, correct - prevBestCorrect);
-    }
-
-    dailyPerf.total_questions_attempted = (dailyPerf.total_questions_attempted || 0) + incrementalAttempted;
-    dailyPerf.total_correct = (dailyPerf.total_correct || 0) + incrementalCorrect;
-    
-    // 🎯 APPROACH 2: 70% POOL THRESHOLD WITH 50-Q FATIGUE CAP
-    if (isSun) {
-      const poolSize = testQuestions.length || 0;
-      requiredSundayAttempts = poolSize > 0 ? Math.min(50, Math.ceil(poolSize * 0.70)) : 0;
-      hit = isCrucible && (actuallyAttemptedThisExam >= requiredSundayAttempts) && (requiredSundayAttempts > 0);
-    } else {
-      hit = isRegular && (dailyPerf.total_questions_attempted >= 100);
-    }
-
-    if (hit && !dailyPerf.is_century_hit) {
-      dailyPerf.streak_count = (dailyPerf.streak_count || 0) + 1;
-      dailyPerf.is_century_hit = true;
-      shouldIncrementStreak = true;
-    }
-
-    if (activeTest.id > 0 && score >= (testQuestions.length * 2) && isSetPinned(activeTest.id)) {
-      togglePinSet(activeTest.id, true);
-      setTimeout(() => showSelectionToast("🏆 100% Mastered • Set auto-unpinned"), 600);
-    }
-
-    appStorage.setJSON("cache_daily_perf_" + currentCandidate.roll_number, dailyPerf);
-  }
-  cachedBoosterPool = null;
-
-  let modal = document.getElementById("submitModalContainer");
-  if (!modal) { 
-    modal = document.createElement("div"); 
-    modal.id = "submitModalContainer"; 
-    document.body.appendChild(modal); 
-  }
-  modal.className = "tcs-modal-overlay"; 
-  modal.style.setProperty("display", "flex", "important");
-  modal.innerHTML = `
-    <div class="tcs-modal-box">
-      <div class="tcs-modal-header" style="background:var(--success-dark);">Assessment Scorecard & Analysis</div>
-      <div class="tcs-modal-body">
-        <div class="score-highlight-card">
-          <h2 class="score-highlight-title">Score: ${score.toFixed(2)} / ${(testQuestions.length * 2)}</h2>
-          <p>Time Taken: ${Math.floor(tSecs / 60)}m ${tSecs % 60}s | Marking: +2.00 | -0.50</p>
-        </div>
-        <table class="modal-summary-table">
-          <tbody>
-            <tr><td>Correct Answers</td><td style="color:var(--success-dark); font-weight:bold;">${correct} (+${(correct * 2).toFixed(2)})</td></tr>
-            <tr><td>Incorrect Answers</td><td style="color:var(--danger-dark); font-weight:bold;">${incorrect} (-${(incorrect * 0.50).toFixed(2)})</td></tr>
-            <tr><td>Unattempted</td><td>${unattempted}</td></tr>
-            <tr><td>Accuracy</td><td>${actuallyAttemptedThisExam > 0 ? (((correct / actuallyAttemptedThisExam) * 100).toFixed(1)) : 0}%</td></tr>
-          </tbody>
-        </table>
-        ${window._pendingExamMasteredStarIds.length > 0 ? `<div id="examUnstarMasteredBar" style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px; margin-bottom:8px; border-radius:8px; background:var(--warning-bg-subtle); border:1px solid var(--warning-border);"><span style="font-size:11.5px; font-weight:700; color:var(--text-main);">⭐ <strong>${window._pendingExamMasteredStarIds.length}</strong> starred ${window._pendingExamMasteredStarIds.length === 1 ? "question" : "questions"} solved right</span><button type="button" id="btnExamUnstarMastered" onclick="triggerExamUnstarMastered()" style="height:28px; padding:0 11px; border-radius:6px; border:1px solid var(--success-border); background:var(--success-bg-subtle); color:var(--success-dark); font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">Unstar Mastered</button></div>` : ""}
-        ${isSprintSession ? `<div style="font-size:11px; color:var(--tcs-blue-accent); background:var(--tcs-blue-bg-subtle); border:1px solid var(--tcs-blue-border-subtle); padding:6px 10px; border-radius:6px; text-align:center; font-weight:700; margin-bottom:6px;">⚡ Sprint Mode (${activeTest.sprintSeconds}s/Q) • Mistake Vault Shielded</div>` : ""}
-        <div id="syncStatusMsg" style="font-size:12px; color:var(--tcs-blue-accent); text-align:center; font-weight:600; margin-top:8px;">Syncing results to database...</div>
-      </div>
-      <div class="tcs-modal-footer">
-        <button type="button" class="tcs-btn btn-secondary" onclick="openSolutionsView()">View Detailed Solutions</button>
-        <button type="button" class="tcs-btn btn-primary" onclick="closeExamAndReload()">Return to Home</button>
-      </div>
-    </div>`;
-
-  _activeScoreSyncPromise = (async () => {
-    try {
-      // 🚀 FIX: attempt_date + weak_snapshot passed to Supabase (with column-missing fallback)
-      const attemptInsertPayload = {
-        student_roll: currentCandidate.roll_number, 
-        test_id: activeTest.id, 
-        score, 
-        total_correct: correct, 
-        total_incorrect: incorrect, 
-        time_spent_seconds: tSecs,
-        attempt_date: nowIso,
-        ...(activeTest.id > 0 ? { weak_snapshot: weakSnapshot } : {})
-      };
-      let { error: insErr } = await supabaseClient.from("test_attempts").insert(attemptInsertPayload);
-      if (insErr && /weak_snapshot|column .* does not exist/i.test(insErr.message || "")) {
-        delete attemptInsertPayload.weak_snapshot;
-        ({ error: insErr } = await supabaseClient.from("test_attempts").insert(attemptInsertPayload));
-      }
-      if (insErr) throw insErr;
-
-      const sMsg = document.getElementById("syncStatusMsg"); 
-      if (sMsg) { 
-        sMsg.style.color = "var(--success-dark)"; 
-        sMsg.innerText = "✔ Progress & Metrics Synced Successfully"; 
-      }
-
-      if (activeTest.id > 0 || activeTest.id === -6 || (activeTest.id === -1 && isSun)) {
-        if (shouldIncrementStreak) {
-          if (isSun) {
-            showAppNoticeModal(
-              "Sunday Crucible",
-              "Crucible Milestone Met! 👑",
-              `Sunday Crucible completed (${actuallyAttemptedThisExam}/${testQuestions.length} Qs attempted • Min target was ${requiredSundayAttempts}). Streak +1 secured!`,
-              "🎉",
-              "View Dashboard"
-            );
-          } else {
-            showAppNoticeModal(
-              "Daily Milestone",
-              "Baseline Target Hit! 🔥",
-              "You completed your 100-Question Target for today! Streak +1 secured.",
-              "🎉",
-              "Keep Going"
-            );
-          }
-        } else if (isSun && isCrucible && !dailyPerf.is_century_hit) {
-          showAppNoticeModal(
-            "Crucible Incomplete",
-            "Target Not Reached ⚠️",
-            `Aapne ${actuallyAttemptedThisExam} questions attempt kiye. Sunday streak ke liye kam se kam ${requiredSundayAttempts} questions attempt karna zaroori tha. Streak update nahi hui.`,
-            "⏳",
-            "Dismiss"
-          );
-        }
-
-        const todayStr = getLocalDateString();
-        // 🚀 FIX: Upsert by (student_roll, target_date) so it never fails even if id is null
-        const { data: upsertedPerf } = await supabaseClient.from("daily_performance").upsert({ 
-          student_roll: currentCandidate.roll_number,
-          target_date: todayStr,
-          total_questions_attempted: dailyPerf.total_questions_attempted, 
-          is_century_hit: dailyPerf.is_century_hit, 
-          streak_count: dailyPerf.streak_count 
-        }, { onConflict: "student_roll,target_date" }).select().single();
-        
-        if (upsertedPerf) dailyPerf = upsertedPerf;
-      }
-
-      const today = getLocalDateString();
-      const { data: att } = await supabaseClient.from("daily_attendance").select("id, total_minutes_spent").eq("student_roll", currentCandidate.roll_number).eq("study_date", today).maybeSingle();
-      if (att) await supabaseClient.from("daily_attendance").update({ total_minutes_spent: att.total_minutes_spent + tMins }).eq("id", att.id);
-      else await supabaseClient.from("daily_attendance").insert({ student_roll: currentCandidate.roll_number, study_date: today, total_minutes_spent: tMins });
-
-      if (activeTest.id !== -4 && activeTest.id !== -5 && activeTest.id !== -7 && !isSprintSession && statsPayload.length) await syncMistakeBank(statsPayload);
-    } catch (e) { 
-      console.error("Score Sync Error:", e); 
-      const sMsg = document.getElementById("syncStatusMsg"); 
-      if (sMsg) { 
-        sMsg.style.color = "var(--danger-dark)"; 
-        sMsg.innerText = "⚠ Saved in local session (Cloud sync failed)"; 
-      }
-    }
-  })();
-}
-
-// 🚀 INSTANT 0ms OPTIMISTIC RETURN TO HOME
-window.closeExamAndReload = function() { 
-  closeExamModal(); 
-  isExamFinished = true; 
-
-  // 1. 0ms पर तुरंत डैशबोर्ड / खोली हुई प्लेलिस्ट पर लौटें
-  updateHeaderBadges();
-  renderRecentHistoryShelf();
-  renderHomePlaylists();
-  libraryHubDirty = true;
-  if (activeSubject) libraryExplorerDirty = true;
-  if (isMobilePlaylistStageOpen && window.innerWidth <= 768 && activeDashboardPlaylistId) {
-    renderViewDOM('viewDashboard');
-    document.body.classList.add("mobile-playlist-active");
-    history.replaceState({ page: "playlist-detail", view: "viewDashboard", playlistId: String(activeDashboardPlaylistId) }, "", "#playlist_" + encodeURIComponent(String(activeDashboardPlaylistId)));
-  } else {
-    switchView('viewDashboard');
-  }
-
-  // 2. बैकग्राउंड में फ्रेश डेटा सिंक करें (पहले पेंडिंग स्कोर राइट पूरा होने का इंतज़ार करें)
-  (async () => {
-    try {
-      if (_activeScoreSyncPromise) {
-        await _activeScoreSyncPromise;
-        _activeScoreSyncPromise = null;
-      }
-      await syncAttemptHistory(true);
-      await fetchPlaylistsAndCheckRollover();
-      await renderHomePlaylists();
-      
-      // 🚀 Background Sync: Analytics DOM को ताज़ा स्टेट के साथ तैयार रखें
-      fetchStudentAnalytics(false);
-    } catch (e) { 
-      console.error("Background sync after exam:", e); 
-    }
-  })();
-};
-
-// ==========================================================================
-// 🚀 EXAM SOLUTIONS VIEW WITH 3-WAY SMART FILTER (ALL, PRIORITY, MISTAKES)
-// ==========================================================================
-let currentSolutionsFilter = "all";
-
-window.openSolutionsView = function() {
-  closeExamModal();
-  const examTitleEl = document.getElementById("solExamTitle");
-  if (examTitleEl) examTitleEl.innerText = activeTest?.title || "Assessment";
-  
-  switchView("viewSolutions", false);
-  history.replaceState({ view: 'viewSolutions' }, "", "#viewSolutions");
-  
-  currentSolutionsFilter = "all";
-  renderSolutionsUI();
-};
-
-function centerFilterChipHorizontally(chipEl) {
-  if (!chipEl) return;
-  const strip = chipEl.closest(".quiz-filter-strip, .solutions-filter-strip, .read-filter-strip");
-  if (!strip) return;
-
-  requestAnimationFrame(() => {
-    const stripRect = strip.getBoundingClientRect();
-    const chipRect = chipEl.getBoundingClientRect();
-    const chipCenterInStrip = (chipRect.left - stripRect.left) + strip.scrollLeft + (chipRect.width / 2);
-    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
-    const targetLeft = Math.min(maxScroll, Math.max(0, chipCenterInStrip - (strip.clientWidth / 2)));
-
-    strip.scrollTo({ left: targetLeft, behavior: "smooth" });
-  });
-}
-
-function animateFilterCardsSlide(targetEl, delta) {
-  if (!targetEl || !delta) return;
-  const animClass = delta > 0 ? "tab-slide-left" : "tab-slide-right";
-  targetEl.classList.remove("tab-slide-left", "tab-slide-right");
-  void targetEl.offsetWidth;
-  targetEl.classList.add(animClass);
-}
-
-window.filterSolutionsView = function(filterType) {
-  const tabs = ["all", "priority", "wrong", "skipped", "marked"];
-  const delta = tabs.indexOf(filterType) - tabs.indexOf(currentSolutionsFilter);
-  currentSolutionsFilter = filterType;
-  renderSolutionsUI();
-  animateFilterCardsSlide(document.getElementById("solutionsContainer"), delta);
-  centerFilterChipHorizontally(document.querySelector("#solutionsFixedFilterBar .sol-filter-btn.active"));
-};
-
-function buildWeakBreakdownHtml(w = 0, s = 0, m = 0) {
-  const parts = [];
-  if (w) parts.push(`<span class="rd-w">${w}W</span>`);
-  if (s) parts.push(`<span class="rd-s">${s}S</span>`);
-  if (m) parts.push(`<span class="rd-m">${m}M</span>`);
-  return parts.join(`<span class="rd-dot">·</span>`);
-}
-
-const SOLUTIONS_FILTER_META = {
-  priority: { label: "Priority", icon: DRILL_FILTER_SVGS.target, tone: "is-weak" },
-  wrong: { label: "Mistakes", icon: DRILL_FILTER_SVGS.wrong, tone: "is-weak" },
-  skipped: { label: "Skipped", icon: DRILL_FILTER_SVGS.skipped, tone: "is-skipped" },
-  marked: { label: "Marked", icon: DRILL_FILTER_SVGS.marked, tone: "is-marked" }
-};
-
-
-function getSolutionsSubsetQuestions(filterType) {
-  const list = [];
-  (testQuestions || []).forEach((q, idx) => {
-    const resp = userResponses?.[idx];
-    const uAns = resp ? resp.selected : null;
-    const isMarked = Boolean(resp && (resp.status === 3 || resp.status === 4));
-    const isWrong = Boolean(uAns && !isOptionMatching(uAns, q.correctAnswer));
-    const isSkipped = Boolean(!uAns);
-
-    const match =
-      (filterType === "priority" && (isWrong || isSkipped || isMarked)) ||
-      (filterType === "wrong" && isWrong) ||
-      (filterType === "skipped" && isSkipped) ||
-      (filterType === "marked" && isMarked);
-
-    if (match) {
-      list.push({
-        ...q,
-        origQNum: q.origQNum || q.qNum || (idx + 1),
-        qNum: list.length + 1
-      });
-    }
-  });
-  return list;
-}
-
-function reindexPracticeQuestions(list, applyShuffle = false) {
-  const ordered = applyShuffle ? shuffleArray(list || []) : [...(list || [])];
-  return ordered.map((q, idx) => ({
-    ...q,
-    origQNum: q.origQNum || q.qNum || (idx + 1),
-    qNum: idx + 1
-  }));
-}
-
-window.startSolutionsSubsetDrill = function(filterType, targetMode) {
-  const meta = SOLUTIONS_FILTER_META[filterType];
-  if (!meta) return;
-
-  let subset = getSolutionsSubsetQuestions(filterType);
-  if (!subset.length) {
-    return showSelectionToast(`No ${meta.label.toLowerCase()} questions to drill`);
-  }
-
-  subset = reindexPracticeQuestions(subset, isShuffleEnabled);
-
-  const fullCount = (testQuestions || []).length;
-  const subTitle = activeTest?.title || "Exam Solutions";
-  const subLabel = activeTest?.subject || activeSubject || "Assessment";
-
-  currentPracticeContext = {
-    type: "solutions_drill",
-    sourceFilter: filterType,
-    id: activeTest?.id || null
-  };
-  practiceFullQuestions = (testQuestions || []).map((q, idx) => ({
-    ...q,
-    origQNum: q.origQNum || q.qNum || (idx + 1)
-  }));
-  practiceQuestions = subset;
-  practiceBaseMetaSub = `${subLabel} • ${fullCount} Questions`;
-  activePracticeSubset = {
-    filter: filterType,
-    label: meta.label,
-    totalCount: fullCount,
-    returnView: "viewSolutions",
-    returnSolutionsFilter: filterType
-  };
-
-  const tEl = document.getElementById("practiceSetTitle");
-  const subEl = document.getElementById("practiceMetaSub");
-  if (tEl) {
-    tEl.innerText = subTitle;
-    tEl.title = subTitle;
-  }
-  if (subEl) {
-    subEl.innerText = `${subLabel} • ${meta.label} (${subset.length} of ${fullCount})`;
-  }
-
-  switchView("viewPractice", true);
-  history.replaceState({ page: "practice-subset", view: "viewPractice", filter: filterType }, "", "#practice_subset");
-  window.setPracticeMode(targetMode, { preserveSubset: true });
-};
-
-function renderSolutionsUI() {
-  const container = document.getElementById("solutionsContainer");
-
-  if (!container) return;
-  container.innerHTML = "";
-
-  const totalCount = testQuestions.length;
-  let wrongCount = 0;
-  let skippedCount = 0;
-  let markedCount = 0;
-  let priorityCount = 0;
-
-  // 1. Calculate Mistakes, Skipped, Marked & Unified Priority Counts (No Double Counting)
-  testQuestions.forEach((q, idx) => {
-    const resp = userResponses[idx];
-    const uAns = resp ? resp.selected : null;
-    const isMarked = Boolean(resp && (resp.status === 3 || resp.status === 4));
-    const isWrong = Boolean(uAns && !isOptionMatching(uAns, q.correctAnswer));
-    const isSkipped = Boolean(!uAns);
-
-    if (isWrong) wrongCount++;
-    if (isSkipped) skippedCount++;
-    if (isMarked) markedCount++;
-    if (isWrong || isSkipped || isMarked) priorityCount++;
-  });
-
-  // 2. Fixed Sub-Header Dock (4 Compact Pills fit smoothly in 1 row)
-  let filterToolbar = document.getElementById("solutionsFixedFilterBar");
-  if (!filterToolbar) {
-    filterToolbar = document.createElement("div");
-    filterToolbar.id = "solutionsFixedFilterBar";
-    filterToolbar.className = "solutions-filter-strip";
-    container.parentNode.insertBefore(filterToolbar, container);
-  }
-
-  filterToolbar.innerHTML = `
-    <button type="button" class="sol-filter-btn btn-all ${currentSolutionsFilter === 'all' ? 'active' : ''}" onclick="filterSolutionsView('all')">
-      <span>All</span>
-      <span class="filter-badge">${totalCount}</span>
-    </button>
-    <button type="button" class="sol-filter-btn btn-priority ${currentSolutionsFilter === 'priority' ? 'active' : ''}" onclick="filterSolutionsView('priority')" title="Mistakes, Skipped & Marked for Review">
-      <span>Priority</span>
-      <span class="filter-badge">${priorityCount}</span>
-    </button>
-    <button type="button" class="sol-filter-btn btn-wrong ${currentSolutionsFilter === 'wrong' ? 'active' : ''}" onclick="filterSolutionsView('wrong')" title="Incorrect Answers Only">
-      <span>Mistakes</span>
-      <span class="filter-badge">${wrongCount}</span>
-    </button>
-    <button type="button" class="sol-filter-btn btn-skipped ${currentSolutionsFilter === 'skipped' ? 'active' : ''}" onclick="filterSolutionsView('skipped')" title="Unattempted / Skipped Questions">
-      <span>Skipped</span>
-      <span class="filter-badge">${skippedCount}</span>
-    </button>
-    <button type="button" class="sol-filter-btn btn-marked ${currentSolutionsFilter === 'marked' ? 'active' : ''}" onclick="filterSolutionsView('marked')" title="Questions Marked for Review">
-      <span>Marked</span>
-      <span class="filter-badge">${markedCount}</span>
-    </button>
-  `;
-
-  // 3. Mock State for Universal Card Builder
-  const mockReviewState = {
-    answers: userResponses,
-    isFinished: true
-  };
-
-  // 4. Render Filtered Question Cards (Single Batched DOM Insert)
-  let visibleCount = 0;
-  const frag = document.createDocumentFragment();
-  testQuestions.forEach((q, idx) => {
-    const resp = userResponses[idx];
-    const uAns = resp ? resp.selected : null;
-    const isWrong = Boolean(uAns && !isOptionMatching(uAns, q.correctAnswer));
-    const isSkipped = Boolean(!uAns);
-    const isMarked = Boolean(resp && (resp.status === 3 || resp.status === 4));
-
-    if (currentSolutionsFilter === 'wrong' && !isWrong) return;
-    if (currentSolutionsFilter === 'skipped' && !isSkipped) return;
-    if (currentSolutionsFilter === 'marked' && !isMarked) return;
-    if (currentSolutionsFilter === 'priority' && !(isWrong || isSkipped || isMarked)) return;
-
-    visibleCount++;
-    frag.appendChild(buildQuestionCardDOM(q, idx, 'review', mockReviewState));
-  });
-
-  const solSwitcherBtn = document.getElementById("btnSolutionsModeSwitcher");
-  const solMeta = SOLUTIONS_FILTER_META[currentSolutionsFilter];
-  if (solSwitcherBtn) {
-    if (solMeta && visibleCount > 0) {
-      solSwitcherBtn.style.display = "inline-flex";
-      solSwitcherBtn.setAttribute("data-scope-tone", solMeta.tone);
-      solSwitcherBtn.title = `Drill ${visibleCount} ${solMeta.label} in Quiz or Flashcards`;
-      const iconWrap = document.getElementById("solutionsModeIconWrap");
-      if (iconWrap) iconWrap.innerHTML = solMeta.icon;
-      const cntEl = document.getElementById("solutionsModeScopeCount");
-      if (cntEl) {
-        cntEl.textContent = String(visibleCount);
-        cntEl.classList.add("is-visible");
-      }
-      solSwitcherBtn.dataset.breakdownHtml = currentSolutionsFilter === "priority"
-        ? buildWeakBreakdownHtml(wrongCount, skippedCount, markedCount)
-        : "";
-      solSwitcherBtn.dataset.visibleCount = String(visibleCount);
-      solSwitcherBtn.dataset.totalCount = String(totalCount);
-    } else {
-      solSwitcherBtn.style.display = "none";
-      solSwitcherBtn.removeAttribute("data-scope-tone");
-    }
-  }
-  if (visibleCount > 0) container.appendChild(frag);
-
-
-  // 5. Clean Slate Empty Notice
-  if (visibleCount === 0) {
-    const emptyNotice = document.createElement("div");
-    emptyNotice.style.cssText = "text-align:center; padding:48px 16px; color:var(--text-muted); font-size:13.5px; font-weight:700;";
-    if (currentSolutionsFilter === 'wrong') {
-      emptyNotice.innerHTML = `
-        <div style="font-size:32px; margin-bottom:10px;">🎯</div>
-        <strong style="color:var(--success-dark); font-size:15px; display:block;">Zero Mistakes!</strong>
-        <p style="margin-top:4px; font-weight:500; font-size:12.5px;">You answered every attempted question correctly in this session.</p>
-      `;
-    } else if (currentSolutionsFilter === 'skipped') {
-      emptyNotice.innerHTML = `
-        <div style="font-size:32px; margin-bottom:10px;">⚡</div>
-        <strong style="color:var(--tcs-blue-accent); font-size:15px; display:block;">Zero Skipped Questions!</strong>
-        <p style="margin-top:4px; font-weight:500; font-size:12.5px;">You attempted every single question in this assessment.</p>
-      `;
-    } else if (currentSolutionsFilter === 'marked') {
-      emptyNotice.innerHTML = `
-        <div style="font-size:32px; margin-bottom:10px;">🟣</div>
-        <strong style="color:var(--c-review); font-size:15px; display:block;">No Marked Questions!</strong>
-        <p style="margin-top:4px; font-weight:500; font-size:12.5px;">You did not mark any questions for review during this exam.</p>
-      `;
-    } else if (currentSolutionsFilter === 'priority') {
-      emptyNotice.innerHTML = `
-        <div style="font-size:32px; margin-bottom:10px;">🏆</div>
-        <strong style="color:var(--success-dark); font-size:15px; display:block;">Flawless Execution!</strong>
-        <p style="margin-top:4px; font-weight:500; font-size:12.5px;">Zero mistakes, zero skips, and zero doubtful marked questions.</p>
-      `;
-    }
-    container.appendChild(emptyNotice);
-  }
-}
-
-const PALETTE_STATUS_CLASSES = ["not-visited", "not-answered", "answered", "review", "ans-review"];
-
-function renderPaletteGrid() {
-  const grid = document.getElementById("paletteGrid");
-  if (!grid) return;
-
-  if (!grid.dataset.delegated) {
-    grid.dataset.delegated = "1";
-    grid.addEventListener("click", (e) => {
-      const btn = e.target.closest(".palette-btn");
-      if (!btn || btn.classList.contains("locked-q")) return;
-      const idx = Number(btn.dataset.qIdx);
-      if (!Number.isNaN(idx)) renderQuestion(idx);
-    });
-  }
-
-  const isSprint = Boolean(activeTest?.sprintSeconds > 0);
-  const needsRebuild = grid.children.length !== testQuestions.length;
-
-  if (needsRebuild) {
-    const frag = document.createDocumentFragment();
-    testQuestions.forEach((q, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.dataset.qIdx = String(idx);
-      btn.textContent = q.qNum;
-      frag.appendChild(btn);
-    });
-    grid.innerHTML = "";
-    grid.appendChild(frag);
-  }
-
-  for (let idx = 0; idx < testQuestions.length; idx++) {
-    const btn = grid.children[idx];
-    if (!btn) continue;
-    const q = testQuestions[idx];
-    const resp = userResponses[idx];
-    const stCls = PALETTE_STATUS_CLASSES[resp?.status] || "not-visited";
-    const isLocked = isSprint && Boolean(resp?.locked);
-    const nextClass = `palette-btn ${stCls}${idx === currentIndex ? " active-q" : ""}${isLocked ? " locked-q" : ""}`;
-
-    if (btn.className !== nextClass) btn.className = nextClass;
-    if (btn.textContent !== String(q.qNum)) btn.textContent = q.qNum;
-    const nextTitle = isLocked ? "Locked in Sprint Mode" : "";
-    if (btn.title !== nextTitle) btn.title = nextTitle;
-  }
-}
-
 // ==========================================================================
 // 10. PERFORMANCE ANALYTICS (LAZY-LOADED MODULE BRIDGE)
 // ==========================================================================
@@ -9224,7 +8226,7 @@ window.exitPracticeSubsetDrill = function(targetMode = "read", fromPopState = fa
   }
 
   if (prevSubset?.returnView === "viewSolutions" && targetMode === "read") {
-    currentSolutionsFilter = prevSubset.returnSolutionsFilter || "all";
+    setCurrentSolutionsFilter(prevSubset.returnSolutionsFilter || "all");
     switchView("viewSolutions", false);
     history.replaceState({ view: "viewSolutions" }, "", "#viewSolutions");
     renderSolutionsUI();
@@ -10295,9 +9297,10 @@ function syncModeSwitcherSheetUI() {
   }
 
   if (modeSwitcherOrigin === "solutions") {
-    const solMeta = SOLUTIONS_FILTER_META[currentSolutionsFilter];
+    const activeSolFilter = getCurrentSolutionsFilter();
+    const solMeta = SOLUTIONS_FILTER_META[activeSolFilter];
     const solBtn = document.getElementById("btnSolutionsModeSwitcher");
-    const visCnt = Number(solBtn?.dataset.visibleCount) || getSolutionsSubsetQuestions(currentSolutionsFilter).length;
+    const visCnt = Number(solBtn?.dataset.visibleCount) || getSolutionsSubsetQuestions(activeSolFilter).length;
     const totCnt = Number(solBtn?.dataset.totalCount) || (testQuestions || []).length;
     const bdHtml = solBtn?.dataset.breakdownHtml || "";
 
@@ -10467,7 +9470,7 @@ window.switchActivePracticeMode = function(targetMode) {
   // 1. Solutions Header Switcher Dispatch (Strictly Practice Only)
   if (origin === "solutions") {
     if (targetMode === "quiz" || targetMode === "flashcards") {
-      startSolutionsSubsetDrill(currentSolutionsFilter, targetMode);
+      startSolutionsSubsetDrill(getCurrentSolutionsFilter(), targetMode);
     }
     return;
   }
