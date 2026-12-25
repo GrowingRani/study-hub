@@ -138,6 +138,18 @@ import {
   launchSubjectMistakeMode,
   launchStarredBankMode
 } from "./js/library.js";
+import {
+  getPlaylistAddBtnHtml,
+  getPlaylistVisualTheme,
+  closeCreatePlaylistModal,
+  closePlaylistActionMenu,
+  closeEditPlaylistModal,
+  closeDeletePlaylistModal,
+  fetchPlaylistsAndCheckRollover,
+  executeSwipeRemove,
+  openPlaylistBottomSheet,
+  closePlaylistBottomSheet
+} from "./js/playlists.js";
 
 let currentCandidate = null, catalogData = [], activeSubject = null, userAttemptHistory = [], userWeakQuestions = [], currentLang = "en";
 let userPlaylists = [], userPlaylistItems = [], dailyPerf = { total_questions_attempted: 0, is_century_hit: false, streak_count: 0, id: null };
@@ -145,7 +157,6 @@ let userPlaylists = [], userPlaylistItems = [], dailyPerf = { total_questions_at
 function getSystemPlaylist(name) {
   return (userPlaylists || []).find(p => p.playlist_name === name);
 }
-let selectedTestForPlaylist = null, activePlaylistMenuTarget = null, pendingDeleteTarget = null;
 let librarySelectionMode = false, targetPlaylistForSelection = null;
 let activeTest = null, testQuestions = [], practiceQuestions = [], currentIndex = 0, userResponses = {}, isExamFinished = false;
 let alertEngineStarted = false;
@@ -1018,6 +1029,7 @@ window.addEventListener("DOMContentLoaded", () => {
     isMobilePlaylistStageOpen: { get: () => isMobilePlaylistStageOpen, set: (v) => { isMobilePlaylistStageOpen = v; }, enumerable: true, configurable: true },
     isMobileLibTopicOpen: { get: () => isMobileLibTopicOpen, set: (v) => { isMobileLibTopicOpen = v; }, enumerable: true, configurable: true },
     activeDashboardPlaylistId: { get: () => activeDashboardPlaylistId, set: (v) => { activeDashboardPlaylistId = v; }, enumerable: true, configurable: true },
+    ytStageFilter: { get: () => ytStageFilter, set: (v) => { ytStageFilter = v; }, enumerable: true, configurable: true },
     ytStageSort: { get: () => ytStageSort, set: (v) => { ytStageSort = v; }, enumerable: true, configurable: true },
     libStageSort: { get: () => libStageSort, set: (v) => { libStageSort = v; }, enumerable: true, configurable: true },
     ytStageSearchQuery: { get: () => ytStageSearchQuery, set: (v) => { ytStageSearchQuery = v; }, enumerable: true, configurable: true },
@@ -1028,6 +1040,7 @@ window.addEventListener("DOMContentLoaded", () => {
     librarySelectionMode: { get: () => librarySelectionMode, set: (v) => { librarySelectionMode = v; }, enumerable: true, configurable: true },
     targetPlaylistForSelection: { get: () => targetPlaylistForSelection, set: (v) => { targetPlaylistForSelection = v; }, enumerable: true, configurable: true },
     pinnedState: { get: () => pinnedState, set: (v) => { pinnedState = v; }, enumerable: true, configurable: true },
+    userPlaylists: { get: () => userPlaylists, set: (v) => { userPlaylists = v; }, enumerable: true, configurable: true },
     userPlaylistItems: { get: () => userPlaylistItems, set: (v) => { userPlaylistItems = v; }, enumerable: true, configurable: true },
     activeMistakeChunkIndex: { get: () => activeMistakeChunkIndex, set: (v) => { activeMistakeChunkIndex = v; }, enumerable: true, configurable: true },
     activeStarredChunkIndex: { get: () => activeStarredChunkIndex, set: (v) => { activeStarredChunkIndex = v; }, enumerable: true, configurable: true },
@@ -1083,7 +1096,7 @@ window.addEventListener("DOMContentLoaded", () => {
     refreshLibraryExplorerIfVisible,
     renderTopicSets,
     closeThreeDotsMenu,
-    closePlaylistActionMenu: () => window.closePlaylistActionMenu(),
+    closePlaylistActionMenu,
     closeSubjectActionMenu,
     updateBottomNav: (btn) => window.updateBottomNav(btn),
     autoExpandPlaylistCard,
@@ -1099,8 +1112,8 @@ window.addEventListener("DOMContentLoaded", () => {
     getSystemPlaylist,
     updateLibStageInPlace,
     updateDashboardStageInPlace,
-    openPlaylistBottomSheet: (...args) => window.openPlaylistBottomSheet(...args),
-    executeSwipeRemove: (...args) => window.executeSwipeRemove(...args),
+    openPlaylistBottomSheet,
+    executeSwipeRemove,
     openAnchoredPopupMenu,
     closeAnchoredPopupMenu,
     closeAllOverlaysAndPopups,
@@ -2333,50 +2346,6 @@ window.showAppNoticeModal = function(title, heading, message, icon = '🎯', act
 
 window.closeAppNoticeModal = () => toggleModalDOM("appNoticeModal", false);
 
-window.openCreatePlaylistModal = function(fromSpecificTest = false) { 
-  if (!fromSpecificTest) selectedTestForPlaylist = null;
-  const inp = document.getElementById("inputNewPlaylistName"); 
-  if (inp) inp.value = ""; 
-  toggleModalDOM("createPlaylistModal", true);
-  setTimeout(() => inp?.focus(), 60); 
-};
-
-window.closeCreatePlaylistModal = () => toggleModalDOM("createPlaylistModal", false);
-
-window.handleCreatePlaylistSubmit = async function(e) {
-  e.preventDefault(); 
-  const inp = document.getElementById("inputNewPlaylistName"), name = inp ? inp.value.trim() : ""; 
-  if (!name) return;
-  const btn = document.getElementById("btnSubmitNewPlaylist"); 
-  if (btn) { btn.innerText = "Creating..."; btn.disabled = true; }
-  try { 
-    const existing = userPlaylists.find(p => p.playlist_name.trim().toLowerCase() === name.toLowerCase());
-    if (existing) {
-      closeCreatePlaylistModal();
-      showSelectionToast(`Playlist "${name}" already exists`);
-      return;
-    }
-    const { error } = await supabaseClient
-      .from("playlists")
-      .insert({ student_roll: currentCandidate.roll_number, playlist_name: name, is_system_playlist: false, display_order: 10 });
-    if (error) throw error;
-    
-    closeCreatePlaylistModal(); 
-    await fetchPlaylistsAndCheckRollover(); 
-    if (!autoExpandPlaylistCard(name)) await renderHomePlaylists();
-
-    if (selectedTestForPlaylist) {
-      openPlaylistBottomSheet(selectedTestForPlaylist);
-    }
-  } catch(err) { 
-    showAppNoticeModal("Playlist Error", "Could Not Create Playlist", err.message, "⚠️", "Retry", () => openCreatePlaylistModal(Boolean(selectedTestForPlaylist))); 
-  } finally { 
-    if (btn) { btn.innerText = "Create Playlist"; btn.disabled = false; } 
-  }
-};
-
-window.promptNewPlaylistFromSheet = () => openCreatePlaylistModal(true);
-
 function openAnchoredPopupMenu(anchorEl, menuEl, overlayEl, fallbackW = 160, fallbackH = 100, gap = 5, pad = 12) {
   if (!anchorEl || !menuEl) return;
   const btnRect = anchorEl.getBoundingClientRect();
@@ -2412,229 +2381,6 @@ function closeAnchoredPopupMenu(menuId, overlayId) {
     overlay.classList.remove("open");
   }
 }
-
-window.openPlaylistActionMenu = function(event, playlistId, playlistName, isSystem = false) {
-  if (event) { event.preventDefault(); event.stopPropagation(); }
-  closeThreeDotsMenu();
-  let realId = playlistId;
-  if (String(playlistId).startsWith('system_')) { 
-    const matched = userPlaylists.find(p => p.playlist_name === playlistName); 
-    realId = matched ? matched.id : playlistId; 
-  }
-  activePlaylistMenuTarget = { id: realId, name: playlistName, isSystem };
-
-  const menu = document.getElementById("playlistActionMenu"), 
-        overlay = document.getElementById("playlistActionMenuOverlay"), 
-        btnEdit = document.getElementById("btnPlaylistActionEdit"), 
-        btnClear = document.getElementById("btnPlaylistActionClear"),
-        btnDel = document.getElementById("btnPlaylistActionDelete");
-
-  if (!menu) return;
-
-  if (isSystem) { 
-    if (btnEdit) btnEdit.style.display = "none"; 
-    if (btnClear) btnClear.style.display = "flex";
-    if (btnDel) btnDel.style.display = "none"; 
-  } else { 
-    if (btnEdit) btnEdit.style.display = "flex"; 
-    if (btnClear) btnClear.style.display = "flex";
-    if (btnDel) btnDel.style.display = "flex"; 
-  }
-
-  openAnchoredPopupMenu(event.currentTarget, menu, overlay, 160, 100);
-};
-
-window.closePlaylistActionMenu = function() {
-  closeAnchoredPopupMenu("playlistActionMenu", "playlistActionMenuOverlay");
-  activePlaylistMenuTarget = null;
-};
-
-window.triggerEditPlaylistFromMenu = function() { 
-  const t = activePlaylistMenuTarget; 
-  closePlaylistActionMenu(); 
-  if (!t || t.isSystem) return; 
-  openEditPlaylistModal(t.id, t.name); 
-};
-
-window.triggerClearPlaylistFromMenu = function() {
-  const t = activePlaylistMenuTarget;
-  closePlaylistActionMenu();
-  if (!t) return;
-  openDeletePlaylistModal(t.id, t.name, true);
-};
-
-window.triggerDeletePlaylistFromMenu = function() { 
-  const t = activePlaylistMenuTarget; 
-  closePlaylistActionMenu(); 
-  if (!t || t.isSystem) return; 
-  openDeletePlaylistModal(t.id, t.name, false); 
-};
-
-window.openEditPlaylistModal = function(pId, pName) {
-  const idIn = document.getElementById("editPlaylistId");
-  const nameIn = document.getElementById("inputEditPlaylistName");
-  if (idIn) idIn.value = pId; 
-  if (nameIn) nameIn.value = pName;
-  toggleModalDOM("editPlaylistModal", true);
-  setTimeout(() => nameIn?.focus(), 60); 
-};
-
-window.closeEditPlaylistModal = () => toggleModalDOM("editPlaylistModal", false);
-
-window.handleEditPlaylistSubmit = async function(e) {
-  e.preventDefault(); 
-  const pId = document.getElementById("editPlaylistId")?.value, newName = document.getElementById("inputEditPlaylistName")?.value.trim();
-  if (!pId || !newName) return; 
-  const btn = document.getElementById("btnSubmitEditPlaylist"); 
-  if (btn) { btn.innerText = "Saving..."; btn.disabled = true; }
-  try { 
-    const { error } = await supabaseClient.from("playlists").update({ playlist_name: newName }).eq("id", pId); 
-    if (error) throw error; 
-    closeEditPlaylistModal(); 
-    await fetchPlaylistsAndCheckRollover(); 
-    await renderHomePlaylists(); 
-  } catch (err) { 
-    showAppNoticeModal("Update Error", "Failed to Rename Playlist", err.message, "⚠️", "Dismiss"); 
-  } finally { 
-    if (btn) { btn.innerText = "Save Changes"; btn.disabled = false; } 
-  }
-};
-
-window.openDeletePlaylistModal = function(pId, pName, isClearOnly) {
-  pendingDeleteTarget = { id: pId, name: pName, isClearOnly };
-  const modal = document.getElementById("deletePlaylistConfirmModal");
-  const tEl = document.getElementById("deleteModalTitle"); 
-  const hEl = document.getElementById("deleteModalHeading"); 
-  const msgEl = document.getElementById("deleteModalMessage"); 
-  const btn = document.getElementById("btnConfirmDeletePlaylist");
-  const badge = modal?.querySelector(".notice-icon-badge");
-
-  if (modal) modal.classList.toggle("is-clear-mode", Boolean(isClearOnly));
-
-  // Calculate live set & question telemetry for the target playlist
-  const items = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(pId));
-  let totalQs = 0;
-  items.forEach(i => {
-    const c = catalogMap.get(String(i.test_id));
-    totalQs += c ? (c.total_questions || 10) : 10;
-  });
-
-  if (hEl) {
-    let scopePill = document.getElementById("deleteModalScopePill");
-    if (!scopePill) {
-      scopePill = document.createElement("div");
-      scopePill.id = "deleteModalScopePill";
-      scopePill.className = "delete-scope-pill";
-      hEl.parentNode.insertBefore(scopePill, hEl);
-    }
-    scopePill.innerText = items.length > 0
-      ? `${items.length} ${items.length === 1 ? "SET" : "SETS"} • ${totalQs} QUESTIONS`
-      : "EMPTY PLAYLIST";
-  }
-
-  if (badge) {
-    badge.innerHTML = isClearOnly
-      ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"></path><line x1="18" y1="9" x2="12" y2="15"></line><line x1="12" y1="9" x2="18" y2="15"></line></svg>`
-      : `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`;
-  }
-
-  if (btn) btn.disabled = false;
-
-  if (isClearOnly) {
-    if (tEl) tEl.innerText = "Queue Reset"; 
-    if (hEl) hEl.innerText = `Clear "${pName}"?`; 
-    if (msgEl) msgEl.innerText = `All queued sets will be removed from this playlist. Your playlist folder will remain intact.`; 
-    if (btn) { btn.innerText = "Clear Sets"; btn.onclick = confirmDeletePlaylist; }
-  } else {
-    if (tEl) tEl.innerText = "Permanent Removal"; 
-    if (hEl) hEl.innerText = `Delete "${pName}"?`; 
-    if (msgEl) msgEl.innerText = `This playlist and its queued references will be removed. You can undo immediately from the toast.`; 
-    if (btn) { btn.innerText = "Delete Playlist"; btn.onclick = confirmDeletePlaylist; }
-  }
-  toggleModalDOM("deletePlaylistConfirmModal", true);
-};
-
-let lastDeletedPlaylistSnapshot = null;
-
-window.closeDeletePlaylistModal = function() { 
-  toggleModalDOM("deletePlaylistConfirmModal", false);
-  pendingDeleteTarget = null; 
-};
-
-window.triggerUndoPlaylistDelete = async function() {
-  if (!lastDeletedPlaylistSnapshot || !currentCandidate) return;
-  const snap = lastDeletedPlaylistSnapshot;
-  lastDeletedPlaylistSnapshot = null;
-  const roll = currentCandidate.roll_number;
-
-  try {
-    let targetPlaylistId = snap.playlist.id;
-    if (!snap.isClearOnly) {
-      const { data: restoredPl, error: plErr } = await supabaseClient
-        .from("playlists")
-        .insert({
-          student_roll: roll,
-          playlist_name: snap.playlist.playlist_name,
-          is_system_playlist: Boolean(snap.playlist.is_system_playlist),
-          display_order: snap.playlist.display_order ?? 10
-        })
-        .select()
-        .single();
-      if (plErr) throw plErr;
-      targetPlaylistId = restoredPl.id;
-    }
-
-    if (snap.items.length > 0) {
-      const rowsToInsert = snap.items.map(it => ({
-        playlist_id: targetPlaylistId,
-        test_id: it.test_id,
-        student_roll: roll,
-        is_rollover: Boolean(it.is_rollover)
-      }));
-      const { error: itemsErr } = await supabaseClient.from("playlist_items").insert(rowsToInsert);
-      if (itemsErr) throw itemsErr;
-    }
-
-    await fetchPlaylistsAndCheckRollover();
-    if (!autoExpandPlaylistCard(snap.playlist.playlist_name)) await renderHomePlaylists();
-    showSelectionToast(`Restored "${snap.playlist.playlist_name}"`);
-  } catch (err) {
-    console.error("Undo playlist delete failed:", err);
-    showSelectionToast("Could not restore playlist.");
-  }
-};
-
-window.confirmDeletePlaylist = async function() {
-  if (!pendingDeleteTarget) return; 
-  const { id, name, isClearOnly } = pendingDeleteTarget, btn = document.getElementById("btnConfirmDeletePlaylist");
-  if (btn) { btn.innerText = "Processing..."; btn.disabled = true; }
-
-  const playlistObj = userPlaylists.find(p => String(p.id) === String(id)) || { id, playlist_name: name, is_system_playlist: false, display_order: 10 };
-  const itemsBackup = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(id)).map(pi => ({ ...pi }));
-
-  try { 
-    if (isClearOnly) { 
-      const { error } = await supabaseClient.from("playlist_items").delete().eq("playlist_id", id).eq("student_roll", currentCandidate.roll_number); 
-      if (error) throw error; 
-    } else { 
-      await supabaseClient.from("playlist_items").delete().eq("playlist_id", id); 
-      const { error } = await supabaseClient.from("playlists").delete().eq("id", id); 
-      if (error) throw error; 
-    }
-    lastDeletedPlaylistSnapshot = { playlist: { ...playlistObj }, items: itemsBackup, isClearOnly };
-    closeDeletePlaylistModal(); 
-    await fetchPlaylistsAndCheckRollover(); 
-    await renderHomePlaylists(); 
-    showSelectionToast(
-      isClearOnly ? `Cleared "${name}"` : `Deleted "${name}"`,
-      window.triggerUndoPlaylistDelete
-    );
-  } catch (err) { 
-    showAppNoticeModal("Error", "Action Failed", err.message, "⚠️", "Dismiss"); 
-  } finally { 
-    if (btn) btn.disabled = false; 
-  }
-};
 
 // ==========================================================================
 // 8. HOME DECK & PLAYLIST ENGINE (QUANTUM CORE BOOSTER & ANTI-DRIFT ROLLOVER)
@@ -3230,232 +2976,6 @@ async function syncAttemptHistory(forceRefresh = false) {
   return _attemptHistoryPromise;
 }
 
-
-async function fetchPlaylistsAndCheckRollover() {
-  if (!currentCandidate) return; 
-  const roll = currentCandidate.roll_number;
-  try {
-    let { data: pData, error: pErr } = await supabaseClient
-      .from("playlists")
-      .select("*")
-      .eq("student_roll", roll)
-      .order("display_order", { ascending: true });
-    if (pErr) console.error("Playlists fetch error:", pErr);
-    
-    const required = [
-      { name: 'Today', order: 1 }, 
-      { name: 'Tomorrow', order: 2 }, 
-      { name: 'This Week', order: 3 },
-      { name: 'Starred Sets', order: 4 }
-    ];
-    let missing = [];
-    if (!pData || pData.length === 0) {
-      missing = required.map(r => ({ student_roll: roll, playlist_name: r.name, is_system_playlist: true, display_order: r.order }));
-    } else {
-      required.forEach(r => { 
-        if (!pData.some(p => p.playlist_name === r.name)) {
-          missing.push({ student_roll: roll, playlist_name: r.name, is_system_playlist: true, display_order: r.order }); 
-        }
-      });
-    }
-    if (missing.length > 0) {
-      await supabaseClient.from("playlists").insert(missing);
-      const { data: refData } = await supabaseClient
-        .from("playlists")
-        .select("*")
-        .eq("student_roll", roll)
-        .order("display_order", { ascending: true });
-      pData = refData || pData || [];
-    }
-
-    const uniquePlaylists = [];
-    const seenPlaylistNames = new Set();
-    (pData || []).forEach(p => {
-      const pNameKey = (p.playlist_name || "").trim().toLowerCase();
-      if (!seenPlaylistNames.has(pNameKey)) {
-        seenPlaylistNames.add(pNameKey);
-        uniquePlaylists.push(p);
-      }
-    });
-    userPlaylists = uniquePlaylists;
-
-    const { data: piData } = await supabaseClient
-      .from("playlist_items")
-      .select("*")
-      .eq("student_roll", roll);
-    const uniqueItems = [];
-    const seenItemKeys = new Set();
-    (piData || []).forEach(item => {
-      const key = `${item.playlist_id}_${item.test_id}`;
-      if (!seenItemKeys.has(key)) {
-        seenItemKeys.add(key);
-        uniqueItems.push(item);
-      }
-    });
-    userPlaylistItems = uniqueItems;
-
-    const todayStr = getLocalDateString();
-    const todayAttRows = await syncAttemptHistory(false);
-
-    // 🚀 FIX: getAttemptLocalDate ensures local date match (No timezone drop)
-    const uniqueSetsAttemptedToday = new Map();
-    let customMockAttemptedToday = 0;
-    (todayAttRows || []).forEach(a => {
-      const attDate = getAttemptLocalDate(a.attempt_date);
-      const tid = Number(a.test_id);
-      if (attDate === todayStr && (tid > 0 || tid === -6 || (tid === -1 && isSunday()))) {
-        const attemptedInRun = (a.total_correct || 0) + (a.total_incorrect || 0);
-        if (tid === -6) {
-          customMockAttemptedToday += attemptedInRun;
-        } else {
-          const prevAttempted = uniqueSetsAttemptedToday.get(tid) || 0;
-          if (attemptedInRun > prevAttempted) {
-            uniqueSetsAttemptedToday.set(tid, attemptedInRun);
-          }
-        }
-      }
-    });
-
-    const actualExamAttemptedToday = Array.from(uniqueSetsAttemptedToday.values()).reduce((sum, q) => sum + q, 0) + customMockAttemptedToday;
-
-    let { data: dpData } = await supabaseClient
-      .from("daily_performance")
-      .select("*")
-      .eq("student_roll", roll)
-      .eq("target_date", todayStr)
-      .maybeSingle();
-
-    const isSun = isSunday();
-    const savedSunPool = isSun ? appStorage.getJSON(`daily_booster_pool_${roll}_${todayStr}`, []) : [];
-    const sunReq = savedSunPool.length > 0 ? Math.min(50, Math.ceil(savedSunPool.length * 0.70)) : 0;
-    const sunCrucibleAtt = uniqueSetsAttemptedToday.get(-1) || 0;
-
-    const targetHitToday = isSun 
-      ? Boolean(dpData?.is_century_hit || (dailyPerf?.target_date === todayStr && dailyPerf?.is_century_hit) || (sunReq > 0 && sunCrucibleAtt >= sunReq))
-      : (actualExamAttemptedToday >= 100);
-
-    const yesterday = getLocalDateString(new Date(Date.now() - 86400000));
-    const { data: yData } = await supabaseClient
-      .from("daily_performance")
-      .select("streak_count, is_century_hit")
-      .eq("student_roll", roll)
-      .eq("target_date", yesterday)
-      .maybeSingle();
-
-    const baseStreak = (yData && yData.is_century_hit) ? (yData.streak_count || 0) : 0;
-    const correctStreakToday = targetHitToday ? (baseStreak + 1) : baseStreak;
-
-    // 🎯 GROUND TRUTH FIX: Hamesha actual database attempts ko hi maanein
-    const resolvedAttempted = actualExamAttemptedToday;
-    const resolvedHit = targetHitToday;
-
-    if (dpData) {
-      if (
-        dpData.total_questions_attempted !== resolvedAttempted || 
-        dpData.is_century_hit !== resolvedHit ||
-        dpData.streak_count !== correctStreakToday
-      ) {
-        dpData.total_questions_attempted = resolvedAttempted;
-        dpData.is_century_hit = resolvedHit;
-        dpData.streak_count = correctStreakToday;
-
-        await supabaseClient.from("daily_performance").update({
-          total_questions_attempted: resolvedAttempted,
-          is_century_hit: resolvedHit,
-          streak_count: correctStreakToday
-        }).eq("id", dpData.id);
-      }
-      dailyPerf = dpData;
-    } else {
-      const { data: insData } = await supabaseClient.from("daily_performance").insert({ 
-        student_roll: roll, 
-        target_date: todayStr, 
-        total_questions_attempted: resolvedAttempted, 
-        is_century_hit: resolvedHit,
-        streak_count: correctStreakToday 
-      }).select().single();
-      if (insData) dailyPerf = insData;
-    }
-
-    updateHeaderBadges();
-
-    appStorage.setJSON("cache_daily_perf_" + roll, dailyPerf);
-    appStorage.setJSON("cache_playlists_" + roll, userPlaylists);
-    appStorage.setJSON("cache_playlist_items_" + roll, userPlaylistItems);
-
-    // 🚀 Date-Aware Smart Rollover Engine (Only Truly Unattempted Sets go to Backlog)
-    const serverLastRollover = currentCandidate?.last_rollover_date;
-    if (serverLastRollover !== todayStr && !isSunday()) {
-      const todayList = getSystemPlaylist('Today');
-      const tomorrowList = getSystemPlaylist('Tomorrow');
-      const weekList = getSystemPlaylist('This Week');
-
-      if (todayList && tomorrowList) {
-        const targetRolloverDate = serverLastRollover || getLocalDateString(new Date(Date.now() - 86400000));
-        const todayItems = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(todayList.id));
-        const weekItemTestIds = new Set(
-          userPlaylistItems
-            .filter(pi => weekList && String(pi.playlist_id) === String(weekList.id))
-            .map(pi => String(pi.test_id))
-        );
-
-        const testIdsToDelete = [];
-        const testIdsToBacklog = [];
-
-        todayItems.forEach(item => {
-          const tid = String(item.test_id);
-          // Check if set was attempted on the rollover date or today
-          const wasAttemptedOnDate = (todayAttRows || []).some(a => 
-            String(a.test_id) === tid && 
-            (getAttemptLocalDate(a.attempt_date) === targetRolloverDate || getAttemptLocalDate(a.attempt_date) === todayStr)
-          );
-
-          if (wasAttemptedOnDate || weekItemTestIds.has(tid)) {
-            // Attempted or already in backlog: Dismiss from Today without polluting backlog
-            testIdsToDelete.push(item.test_id);
-          } else {
-            // Truly unattempted on that day: Move to This Week Backlog
-            testIdsToBacklog.push(item.test_id);
-          }
-        });
-
-        if (testIdsToDelete.length > 0) {
-          await supabaseClient
-            .from("playlist_items")
-            .delete()
-            .eq("playlist_id", todayList.id)
-            .eq("student_roll", roll)
-            .in("test_id", testIdsToDelete);
-        }
-
-        if (testIdsToBacklog.length > 0 && weekList) {
-          await supabaseClient
-            .from("playlist_items")
-            .update({ playlist_id: weekList.id, is_rollover: true })
-            .eq("playlist_id", todayList.id)
-            .eq("student_roll", roll)
-            .in("test_id", testIdsToBacklog);
-        }
-
-        await supabaseClient
-          .from("playlist_items")
-          .update({ playlist_id: todayList.id })
-          .eq("playlist_id", tomorrowList.id)
-          .eq("student_roll", roll);
-      }
-
-      await supabaseClient.from("students").update({ last_rollover_date: todayStr }).eq("roll_number", roll);
-      if (currentCandidate) currentCandidate.last_rollover_date = todayStr;
-
-      const { data: piData2 } = await supabaseClient.from("playlist_items").select("*").eq("student_roll", roll);
-      userPlaylistItems = piData2 || [];
-      appStorage.setJSON("cache_playlist_items_" + roll, userPlaylistItems);
-    }
-  } catch (error) { 
-    console.error("Playlist Init Error:", error); 
-  }
-}
-
 // 🚀 UNIFIED CROSS-DEVICE BOOSTER & SUNDAY CRUCIBLE POOL COMPILER (ATOMIC RPC)
 async function compileMasteryBoosterPool(maxLimit = 25) {
   const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay() === 0);
@@ -3614,110 +3134,6 @@ function getSetScoreMeta(testId, defaultQuestions = 10) {
   const status = isAtt ? (bestPct >= 100 ? 'mastered' : 'revise') : 'unattempted';
 
   return { setCat: c, testId, title, qCount, maxMarks, duration, attempts, isAtt, bestScore, bestPct, status };
-}
-
-// 🚀 REUSABLE FLIP REMOVE ENGINE (Instantly hides target & smoothly glides siblings up)
-function animateAndRemoveWrapper(wrapper, onComplete) {
-  if (!wrapper || !wrapper.parentElement) {
-    if (onComplete) onComplete();
-    return;
-  }
-  const container = wrapper.parentElement;
-  const siblings = Array.from(container.children).filter(child => child !== wrapper && child.nodeType === 1);
-
-  const firstPositions = new Map();
-  siblings.forEach(child => {
-    firstPositions.set(child, child.getBoundingClientRect());
-  });
-
-  wrapper.style.display = 'none';
-
-  siblings.forEach(child => {
-    const firstRect = firstPositions.get(child);
-    const lastRect = child.getBoundingClientRect();
-    const deltaX = firstRect.left - lastRect.left;
-    const deltaY = firstRect.top - lastRect.top;
-
-    if (deltaX !== 0 || deltaY !== 0) {
-      child.style.transition = 'none';
-      child.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
-    }
-  });
-
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      siblings.forEach(child => {
-        child.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)';
-        child.style.transform = '';
-      });
-    });
-  });
-
-  setTimeout(() => {
-    siblings.forEach(child => { child.style.transition = ''; });
-    if (onComplete) onComplete();
-  }, 280);
-}
-
-window.triggerUndoPlaylistRemove = async function() {
-  if (!lastRemovedPayload) return;
-  const { pId, testId, pName } = lastRemovedPayload;
-  lastRemovedPayload = null;
-  await togglePlaylistMembership(pId, Number(testId) || testId, false);
-  showSelectionToast(`Restored to "${pName}"`);
-};
-
-window.executeSwipeRemove = async function(pId, testId, pName, el) {
-  const numericTestId = Number(testId) || testId;
-  const isViewingThisPlaylist = String(activeDashboardPlaylistId) === String(pId);
-  const wrapper = el?.closest('.swipe-item-wrapper') || (isViewingThisPlaylist ? document.querySelector(`.yt-playlist-stage .swipe-item-wrapper[data-playlist-id="${pId}"][data-test-id="${numericTestId}"]`) : null);
-  lastRemovedPayload = { pId, testId: numericTestId, pName };
-
-  if (wrapper && wrapper.offsetParent !== null) {
-    animateAndRemoveWrapper(wrapper, async () => {
-      wrapper.remove();
-      await togglePlaylistMembership(pId, numericTestId, true, true);
-      showSelectionToast(`Removed from "${pName}"`, window.triggerUndoPlaylistRemove);
-    });
-  } else {
-    await togglePlaylistMembership(pId, numericTestId, true, true);
-    showSelectionToast(`Removed from "${pName}"`, window.triggerUndoPlaylistRemove);
-  }
-};
-
-// ⭐ 1-TAP STAR SET CONTROLLER (ZERO-BLINK IN-PLACE SYNC)
-window.toggleStarSet = async function(event, testId) {
-  if (event) { event.preventDefault(); event.stopPropagation(); }
-  const btnEl = event?.currentTarget;
-  if (btnEl) btnEl.blur();
-
-  const starredList = getSystemPlaylist('Starred Sets');
-  if (!starredList || !currentCandidate) return;
-  if (typeof navigator !== "undefined" && navigator.vibrate) {
-    try { navigator.vibrate(10); } catch (e) {}
-  }
-
-  const inList = userPlaylistItems.some(pi => String(pi.playlist_id) === String(starredList.id) && String(pi.test_id) === String(testId));
-
-  if (inList) {
-    await window.executeSwipeRemove(starredList.id, testId, 'Starred Sets', null);
-  } else {
-    await togglePlaylistMembership(starredList.id, testId, false, true);
-    showSelectionToast(`Added to "Starred Sets"`);
-  }
-};
-
-function getPlaylistAddBtnHtml(pId, pName) {
-  return `<button type="button" class="btn-create-playlist-trigger" style="margin-top: 10px; grid-column: 1 / -1;" onclick="enableLibrarySelectionMode('${pId}', '${pName.replace(/'/g, "\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg><span>Add Sets to ${pName}</span></button>`;
-}
-
-function getPlaylistVisualTheme(pName) {
-  const n = (pName || "").trim().toLowerCase();
-  if (n === "today") return { theme: "theme-today", heroClass: "hero-today", category: "execution", icon: "🔥", label: "Today's Payload", tag: "PRIMARY EXECUTION", artBg: "linear-gradient(135deg, #1e3a8a, #2563eb)" };
-  if (n === "tomorrow") return { theme: "theme-tomorrow", heroClass: "hero-tomorrow", category: "staging", icon: "⏳", label: "Tomorrow's Queue", tag: "NEXT DAY STAGING", artBg: "linear-gradient(135deg, #0c4a6e, #0284c7)" };
-  if (n === "this week") return { theme: "theme-week", heroClass: "hero-week", category: "staging", icon: "📅", label: "This Week Backlog", tag: "ROLLOVER & WEEKLY", artBg: "linear-gradient(135deg, #78350f, #d97706)" };
-  if (n === "starred sets") return { theme: "theme-starred", heroClass: "hero-starred", category: "curated", icon: "⭐", label: "Starred Sets", tag: "VIP BOOKMARKS", artBg: "linear-gradient(135deg, #92400e, #f59e0b)" };
-  return { theme: "theme-custom", heroClass: "", category: "curated", icon: "📁", label: pName, tag: "CUSTOM COLLECTION", artBg: "linear-gradient(135deg, #4c1d95, #7c3aed)" };
 }
 
 function buildDashboardStageGridHtml(activePl) {
@@ -4249,7 +3665,6 @@ async function renderHomePlaylists() {
 // 🚀 REFINED SELECTION MODE: FAST DOMAIN SCROLLER & FLOATING DOCK ENGINE
 // ==========================================================================
 let toastTimer = null;
-let lastRemovedPayload = null;
 window.showSelectionToast = function(msg, undoCallback = null) {
   const toast = document.getElementById("selectionToast");
   if (!toast) return;
@@ -4418,47 +3833,6 @@ window.startNextInPlaylist = function(pId) {
   openMissionBriefingModal(nextItem.test_id);
 };
 
-
-window.moveSetToToday = async function(event, fromPlaylistId, testId) {
-  if (event) { event.preventDefault(); event.stopPropagation(); }
-  if (!currentCandidate) return;
-  const roll = currentCandidate.roll_number;
-  const todayList = getSystemPlaylist("Today");
-  if (!todayList || String(todayList.id) === String(fromPlaylistId)) return;
-  const numTestId = Number(testId) || testId;
-  const alreadyInToday = userPlaylistItems.some(pi => String(pi.playlist_id) === String(todayList.id) && String(pi.test_id) === String(numTestId));
-  const backupItems = userPlaylistItems.map(pi => ({ ...pi }));
-
-  userPlaylistItems = userPlaylistItems.filter(pi => !(String(pi.playlist_id) === String(fromPlaylistId) && String(pi.test_id) === String(numTestId)));
-  if (!alreadyInToday) {
-    userPlaylistItems.push({ playlist_id: todayList.id, test_id: numTestId, student_roll: roll, is_rollover: false });
-  }
-  appStorage.setJSON("cache_playlist_items_" + roll, userPlaylistItems);
-
-  syncPlaylistTelemetryInPlace(fromPlaylistId, true, numTestId);
-  syncPlaylistTelemetryInPlace(todayList.id, false, numTestId);
-
-  showSelectionToast(`Moved to "Today's Payload"`, async () => {
-    userPlaylistItems = backupItems;
-    appStorage.setJSON("cache_playlist_items_" + roll, userPlaylistItems);
-    renderHomePlaylists();
-    await supabaseClient.from("playlist_items").upsert({ playlist_id: fromPlaylistId, test_id: numTestId, student_roll: roll });
-    if (!alreadyInToday) {
-      await supabaseClient.from("playlist_items").delete().match({ playlist_id: todayList.id, test_id: numTestId, student_roll: roll });
-    }
-    showSelectionToast("Move undone");
-  });
-
-  try {
-    await supabaseClient.from("playlist_items").delete().match({ playlist_id: fromPlaylistId, test_id: numTestId, student_roll: roll });
-    if (!alreadyInToday) {
-      await supabaseClient.from("playlist_items").insert({ playlist_id: todayList.id, test_id: numTestId, student_roll: roll });
-    }
-  } catch (err) {
-    console.error("Move to Today sync failed:", err);
-  }
-};
-
 function renderStageSetCardHtml(item, pName, isStagingQueue = false, isTodayChecklist = false) {
   return buildCatalogSetCardHtml(item.test_id, {
     fallbackSubject: "GEN",
@@ -4468,34 +3842,6 @@ function renderStageSetCardHtml(item, pName, isStagingQueue = false, isTodayChec
     isTodayChecklist
   });
 }
-
-
-window.openPlaylistBottomSheet = function(testId) {
-  selectedTestForPlaylist = testId;
-  const bs = document.getElementById("playlistBottomSheet"), overlay = document.getElementById("playlistBottomSheetOverlay"), opts = document.getElementById("bottomSheetOptionsContainer");
-  if (!bs || !opts) return;
-  let html = "";
-  userPlaylists.forEach(p => {
-    const inList = userPlaylistItems.some(pi => String(pi.playlist_id) === String(p.id) && String(pi.test_id) === String(testId));
-    const icon = p.playlist_name === 'Today' ? '🔥' : 
-                 (p.playlist_name === 'Tomorrow' ? '⏳' : 
-                 (p.playlist_name === 'This Week' ? '📅' : 
-                 (p.playlist_name === 'Starred Sets' ? '⭐' : '📁')));
-                 
-    const bookmarkSvg = inList
-      ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="var(--tcs-blue-accent)" stroke="var(--tcs-blue-accent)" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path><polyline points="9 10 12 13 16 8" stroke="#ffffff" stroke-width="2" fill="none"></polyline></svg>`
-      : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
-    html += `
-      <div class="playlist-select-row" onclick="togglePlaylistMembership('${p.id}', ${testId}, ${inList})">
-        <div class="playlist-select-left"><span class="playlist-select-icon">${icon}</span><span class="playlist-select-title">${p.playlist_name}</span></div>
-        <div style="display:flex; align-items:center; gap:8px;">${inList ? '<span style="color:var(--success-dark); font-weight:800; font-size:11.5px; letter-spacing:0.3px;">SAVED</span>' : ''}<span class="playlist-select-checkbox">${bookmarkSvg}</span></div>
-      </div>
-    `;
-  });
-  opts.innerHTML = html;
-  showBottomSheetDrawer(overlay, bs);
-};
-
 
 function openBottomSheetDrawer(overlayId, sheetId, closeFn) {
   let overlay = document.getElementById(overlayId);
@@ -4548,220 +3894,6 @@ function closeBottomSheetDrawer(overlayId, sheetId) {
   }
 }
 
-window.closePlaylistBottomSheet = () => closeBottomSheetDrawer("playlistBottomSheetOverlay", "playlistBottomSheet");
-
-function syncStarButtonsVisual(testId, isStarred, animatePop = false) {
-  document.querySelectorAll(`.btn-star-set[data-test-id="${testId}"]`).forEach(btn => {
-    btn.classList.toggle("starred", isStarred);
-    btn.title = isStarred ? "Unstar set" : "Star set";
-    if (animatePop) {
-      btn.classList.remove("star-just-toggled");
-      void btn.offsetWidth;
-      btn.classList.add("star-just-toggled");
-      setTimeout(() => btn.classList.remove("star-just-toggled"), 460);
-    }
-  });
-}
-
-function syncPlaylistTelemetryInPlace(pId, wasRemoved, testId = null) {
-  const pl = userPlaylists.find(p => String(p.id) === String(pId));
-  if (!pl) return false;
-
-  const isTodayPl = pl.playlist_name === "Today";
-  const items = userPlaylistItems.filter(pi => String(pi.playlist_id) === String(pId));
-  let totalQs = 0;
-  let unattCnt = 0, revCnt = 0, mastCnt = 0;
-  let doneTodayCnt = 0, pendingTodayCnt = 0;
-  items.forEach(i => {
-    const m = getSetScoreMeta(i.test_id);
-    totalQs += m.qCount;
-    if (isTodayPl) {
-      if (isSetAttemptedToday(i.test_id)) doneTodayCnt++;
-      else pendingTodayCnt++;
-    } else {
-      if (!m.isAtt) unattCnt++;
-      else if (m.status === "mastered") mastCnt++;
-      else revCnt++;
-    }
-  });
-
-  // 1. Update Left Rail Folder Row in-place (No DOM destruction)
-  const railRow = document.querySelector(`.yt-playlists-rail .yt-folder-row[onclick*="'${pId}'"]`);
-  if (railRow) {
-    const badge = railRow.querySelector(".yt-thumb-badge");
-    if (badge) badge.innerText = `${items.length} ${items.length === 1 ? "set" : "sets"}`;
-    const metaEl = railRow.querySelector(".yt-folder-meta");
-    if (metaEl) {
-      const totalCrossStarred = (userStarredQuestions || []).length;
-      const starredQsTag = (pl.playlist_name === "Starred Sets" && totalCrossStarred > 0) ? ` • ⭐ ${totalCrossStarred} Qs` : "";
-      const railSummary = (isTodayPl && items.length > 0)
-        ? `${doneTodayCnt}/${items.length} Done • ${totalQs} Qs`
-        : `${items.length} Sets • ${totalQs} Qs`;
-      metaEl.innerText = `${railSummary}${starredQsTag}`;
-    }
-  }
-
-
-  // 2. If this playlist is NOT currently open on stage, no stage rebuild needed
-  const isStageOpenForThis = String(activeDashboardPlaylistId) === String(pId);
-  if (!isStageOpenForThis) return true;
-
-  // 3. If it IS currently open on stage and an item was removed, remove card (if still in DOM) & update counts in-place
-  if (wasRemoved) {
-    if (testId !== null) {
-      const leftoverCard = document.querySelector(`.yt-playlist-stage .swipe-item-wrapper[data-playlist-id="${pId}"][data-test-id="${testId}"]`);
-      if (leftoverCard) {
-        animateAndRemoveWrapper(leftoverCard, () => leftoverCard.remove());
-      }
-    }
-
-    const stageSub = document.querySelector(".yt-playlist-stage .yt-stage-sub");
-    if (stageSub) stageSub.innerText = `${items.length} Sets • ${totalQs} Questions`;
-
-    if (isTodayPl) {
-      const telemetryRow = document.querySelector(".yt-playlist-stage .yt-hero-telemetry-row");
-      if (telemetryRow) {
-        if (items.length === 0) {
-          telemetryRow.remove();
-        } else {
-          const donePct = Math.round((doneTodayCnt / items.length) * 100);
-          const pill = telemetryRow.querySelector(".yt-hero-status-pill");
-          const fill = telemetryRow.querySelector(".yt-hero-progress-fill");
-          if (pill) {
-            pill.innerText = `${doneTodayCnt}/${items.length} Done Today (${donePct}%)`;
-            pill.classList.toggle("pill-ready", doneTodayCnt === items.length);
-          }
-          if (fill) fill.style.width = `${donePct}%`;
-        }
-      }
-
-      const doneGroup = document.getElementById("ytTodayDoneGroup");
-      if (doneGroup) {
-        if (doneTodayCnt === 0) {
-          doneGroup.remove();
-        } else {
-          const cntEl = doneGroup.querySelector("#ytTodayDoneCount");
-          if (cntEl) cntEl.innerText = String(doneTodayCnt);
-        }
-      }
-      const stageGridEl = document.querySelector(".yt-playlist-stage .yt-stage-grid");
-      if (stageGridEl && ytStageFilter === "all" && pendingTodayCnt === 0 && doneTodayCnt > 0 && !stageGridEl.querySelector(".yt-today-all-done-banner")) {
-        const banner = document.createElement("div");
-        banner.className = "yt-today-all-done-banner";
-        banner.innerText = `🎉 All ${doneTodayCnt} ${doneTodayCnt === 1 ? "set" : "sets"} in Today's Payload completed!`;
-        stageGridEl.insertBefore(banner, doneGroup || stageGridEl.firstChild);
-      }
-    }
-
-    const chips = document.querySelectorAll(".yt-playlist-stage .yt-stage-filter-bar .yt-chip:not(.btn-yt-sort-pill)");
-    if (isTodayPl && chips.length >= 3) {
-      chips[0].innerText = `All (${items.length})`;
-      chips[1].innerText = `Pending (${pendingTodayCnt})`;
-      chips[2].innerText = `Done Today (${doneTodayCnt})`;
-    } else if (!isTodayPl && chips.length >= 4) {
-      chips[0].innerText = `All (${items.length})`;
-      chips[1].innerText = `Unattempted (${unattCnt})`;
-      chips[2].innerText = `Revise (${revCnt})`;
-      chips[3].innerText = `Mastered (${mastCnt})`;
-    }
-
-    const stageGrid = document.querySelector(".yt-playlist-stage .yt-stage-grid");
-    if (stageGrid && items.length === 0 && !stageGrid.querySelector(".yt-empty-stage-msg")) {
-      const vis = getPlaylistVisualTheme(pl.playlist_name);
-      const emptyDiv = document.createElement("div");
-      emptyDiv.className = "yt-empty-stage-msg";
-      emptyDiv.style.cssText = "text-align:center; padding:28px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600; grid-column:1 / -1;";
-      emptyDiv.innerHTML = `No sets in "${vis.label}" yet. Tap <strong>+</strong> to stage sets from Library.`;
-      stageGrid.insertBefore(emptyDiv, stageGrid.querySelector(".btn-create-playlist-trigger") || null);
-    }
-    return true;
-  }
-
-  return false;
-}
-
-window.togglePlaylistMembership = async function(pId, testId, inList, skipFullRerender = false) {
-  if (!currentCandidate) return;
-  const roll = currentCandidate.roll_number;
-
-  // 1. Instant 0ms Local Memory Toggle (String-safe comparison)
-  if (inList) {
-    userPlaylistItems = userPlaylistItems.filter(
-      pi => !(String(pi.playlist_id) === String(pId) && String(pi.test_id) === String(testId))
-    );
-  } else {
-    userPlaylistItems.push({ playlist_id: pId, test_id: testId, student_roll: roll });
-  }
-
-  appStorage.setJSON("cache_playlist_items_" + roll, userPlaylistItems);
-
-  // 2. Star Icon State Sync
-  const starredList = getSystemPlaylist('Starred Sets');
-  if (starredList && String(starredList.id) === String(pId)) {
-    syncStarButtonsVisual(testId, !inList, true);
-  }
-
-  // 3. Bottom Sheet Sync
-  const overlay = document.getElementById("playlistBottomSheetOverlay");
-  if (overlay && overlay.classList.contains("open")) {
-    openPlaylistBottomSheet(testId);
-    const plObj = userPlaylists.find(p => String(p.id) === String(pId));
-    const plName = plObj ? plObj.playlist_name : "Playlist";
-    if (inList) {
-      lastRemovedPayload = { pId, testId: Number(testId) || testId, pName: plName };
-      showSelectionToast(`Removed from "${plName}"`, window.triggerUndoPlaylistRemove);
-    } else {
-      showSelectionToast(`Added to "${plName}"`);
-    }
-  }
-
-  const handledInPlace = syncPlaylistTelemetryInPlace(pId, inList, testId);
-  if (!handledInPlace && !skipFullRerender) {
-    renderHomePlaylists();
-  }
-
-  // 4. Background Cloud Sync with Revert Handling
-  try {
-    if (inList) {
-      const { error: delErr } = await supabaseClient
-        .from("playlist_items")
-        .delete()
-        .eq("playlist_id", pId)
-        .eq("test_id", testId)
-        .eq("student_roll", roll);
-      if (delErr) throw delErr;
-    } else {
-      const { error: insErr } = await supabaseClient
-        .from("playlist_items")
-        .insert({ playlist_id: pId, test_id: testId, student_roll: roll });
-      if (insErr) throw insErr;
-    }
-  } catch (err) { 
-    console.error("Cloud playlist sync failed, reverting:", err); 
-    
-    if (inList) { 
-      userPlaylistItems.push({ playlist_id: pId, test_id: testId, student_roll: roll }); 
-    } else { 
-      userPlaylistItems = userPlaylistItems.filter(
-        pi => !(String(pi.playlist_id) === String(pId) && String(pi.test_id) === String(testId))
-      ); 
-    } 
-
-    appStorage.setJSON("cache_playlist_items_" + roll, userPlaylistItems);
-
-    if (starredList && String(starredList.id) === String(pId)) {
-      syncStarButtonsVisual(testId, inList, false);
-    }
-
-    if (overlay && overlay.classList.contains("open")) {
-      openPlaylistBottomSheet(testId);
-    }
-    if (!syncPlaylistTelemetryInPlace(pId, !inList, testId)) {
-      renderHomePlaylists();
-    }
-    showSelectionToast("Network sync failed. Changes reverted."); 
-  }
-};
 
 // ==========================================================================
 // 9. TELEMETRY, MISTAKE BANK & DEDUPLICATED NATURAL DICTIONARY SORT
