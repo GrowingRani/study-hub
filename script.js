@@ -1554,11 +1554,22 @@ window.addEventListener("popstate", function(e) {
 
   const currentActiveView = Array.from(document.querySelectorAll('.view-screen')).find(v => v.style.display === 'flex')?.id;
 
-  if (currentActiveView === 'viewExam' && !isExamFinished) { 
-    history.pushState({ page: 'sub-view', view: 'viewExam' }, '', '#viewExam'); 
-    abortExamSession(); 
-    return; 
+  if (currentActiveView === 'viewExam') {
+    if (!isExamFinished) {
+      history.pushState({ page: 'sub-view', view: 'viewExam' }, '', '#viewExam');
+      abortExamSession();
+      return;
+    }
+    const noticeEl = document.getElementById('appNoticeModal');
+    if (noticeEl && (noticeEl.style.display === 'flex' || noticeEl.style.display === 'block')) {
+      closeAppNoticeModal();
+      history.pushState({ page: 'sub-view', view: 'viewExam' }, '', '#viewExam');
+      return;
+    }
+    closeExamAndReload();
+    return;
   }
+
 
   if (closeAllOverlaysAndPopups()) {
     if (currentActiveView === 'viewPractice' && activePracticeSubset) {
@@ -6958,21 +6969,39 @@ window.launchCustomMultiSubjectMock = async function() {
       }
 
       const sectionToTestId = new Map();
+      const seenTestIds = new Set();
       sectionsData.forEach(sec => {
-        if (!Array.from(sectionToTestId.values()).includes(String(sec.test_id))) {
-          sectionToTestId.set(String(sec.id), String(sec.test_id));
+        const tid = String(sec.test_id);
+        if (!seenTestIds.has(tid)) {
+          seenTestIds.add(tid);
+          sectionToTestId.set(String(sec.id), tid);
         }
       });
 
       const sectionIds = Array.from(sectionToTestId.keys());
-      const { data: qRows, error: qErr } = await supabaseClient
-        .from("test_section_questions")
-        .select(`section_id, question_number, questions (id, content, options, correct_answer, explanation)`)
-        .in("section_id", sectionIds)
-        .limit(1000);
-      if (qErr || !qRows?.length) {
+      const qRows = [];
+      let from = 0;
+      const step = 1000;
+      while (true) {
+        const { data: chunk, error: qErr } = await supabaseClient
+          .from("test_section_questions")
+          .select(`section_id, question_number, questions (id, content, options, correct_answer, explanation)`)
+          .in("section_id", sectionIds)
+          .order("section_id", { ascending: true })
+          .order("question_number", { ascending: true })
+          .range(from, from + step - 1);
+        if (qErr) {
+          throw new Error("Could not load questions from selected sets.");
+        }
+        if (!chunk || chunk.length === 0) break;
+        qRows.push(...chunk);
+        if (chunk.length < step) break;
+        from += step;
+      }
+      if (!qRows.length) {
         throw new Error("Could not load questions from selected sets.");
       }
+
 
       const questionsByTestId = new Map();
       qRows.forEach(row => {
@@ -8731,7 +8760,7 @@ function renderScorecard() {
       String(a.test_id) === String(activeTest.id) && 
       getAttemptLocalDate(a.attempt_date) === todayStr
     );
-    const isRetakeToday = activeTest.id > 0 && prevAttemptsOfThisSetToday.length > 1;
+    const isRetakeToday = (activeTest.id > 0 || (activeTest.id === -1 && isSun)) && prevAttemptsOfThisSetToday.length > 1;
 
     let incrementalAttempted = actuallyAttemptedThisExam;
     let incrementalCorrect = correct;
@@ -9424,7 +9453,7 @@ function buildTacticalSheetViewData(context, currIdx) {
   if (currIdx === 1) {
     dateLabel = "Yesterday";
   } else if (currIdx > 1) {
-    const dObj = new Date(activeTacticalDate);
+    const dObj = new Date(`${activeTacticalDate}T00:00:00`);
     dateLabel = dObj.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' });
   }
 
@@ -9547,8 +9576,9 @@ function renderWeeklyConsistencyTrack(context, isDateSwitchOnly = false) {
   const dots = past7.slice().reverse().map(d => {
     const mins = attMap[d] || 0;
     const qCount = dailyQuestionsMap[d] || 0;
-    const dayLabel = new Date(d).toLocaleDateString('en-US', { weekday: 'narrow' });
-    const dateFormatted = new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const localDateObj = new Date(`${d}T00:00:00`);
+    const dayLabel = localDateObj.toLocaleDateString('en-US', { weekday: 'narrow' });
+    const dateFormatted = localDateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const isActive = (d === activeTacticalDate);
 
     let nodeClass = "node-tier-inactive";
@@ -10108,6 +10138,7 @@ window.fetchStudentAnalytics = async function(isSilent = false) {
     const accTrends = [];
     const dailyQuestionsMap = {};
     const dailyEfficiencyMap = {};
+    const dailyDedupMap = {};
 
     atts.forEach(a => {
       const c = a.total_correct || 0;
@@ -10124,20 +10155,39 @@ window.fetchStudentAnalytics = async function(isSilent = false) {
       }
 
       const dStr = getAttemptLocalDate(a.attempt_date);
-      if (dStr && (Number(a.test_id) > 0 || Number(a.test_id) === -1 || Number(a.test_id) === -6)) {
-        dailyQuestionsMap[dStr] = (dailyQuestionsMap[dStr] || 0) + qInAttempt;
-        if (!dailyEfficiencyMap[dStr]) {
-          dailyEfficiencyMap[dStr] = { qs: 0, correct: 0, secs: 0 };
+      const tidNum = Number(a.test_id);
+      const isAttSunday = dStr ? (new Date(`${dStr}T00:00:00`).getDay() === 0) : false;
+
+      if (dStr && qInAttempt > 0 && (tidNum > 0 || tidNum === -6 || (tidNum === -1 && isAttSunday))) {
+        if (tidNum === -6) {
+          dailyQuestionsMap[dStr] = (dailyQuestionsMap[dStr] || 0) + qInAttempt;
+          if (!dailyEfficiencyMap[dStr]) dailyEfficiencyMap[dStr] = { qs: 0, correct: 0, secs: 0 };
+          dailyEfficiencyMap[dStr].qs += qInAttempt;
+          dailyEfficiencyMap[dStr].correct += c;
+          dailyEfficiencyMap[dStr].secs += secs;
+        } else {
+          if (!dailyDedupMap[dStr]) dailyDedupMap[dStr] = new Map();
+          const prev = dailyDedupMap[dStr].get(tidNum);
+          if (!prev || qInAttempt > prev.qs || (qInAttempt === prev.qs && c > prev.correct)) {
+            dailyDedupMap[dStr].set(tidNum, { qs: qInAttempt, correct: c, secs });
+          }
         }
-        dailyEfficiencyMap[dStr].qs += qInAttempt;
-        dailyEfficiencyMap[dStr].correct += c;
-        dailyEfficiencyMap[dStr].secs += secs;
       }
 
       const tid = String(a.test_id); 
       if (!bestMap[tid] || parseFloat(a.score) > parseFloat(bestMap[tid].score)) {
         bestMap[tid] = a;
       }
+    });
+
+    Object.entries(dailyDedupMap).forEach(([dStr, perSetMap]) => {
+      if (!dailyEfficiencyMap[dStr]) dailyEfficiencyMap[dStr] = { qs: 0, correct: 0, secs: 0 };
+      perSetMap.forEach(entry => {
+        dailyQuestionsMap[dStr] = (dailyQuestionsMap[dStr] || 0) + entry.qs;
+        dailyEfficiencyMap[dStr].qs += entry.qs;
+        dailyEfficiencyMap[dStr].correct += entry.correct;
+        dailyEfficiencyMap[dStr].secs += entry.secs;
+      });
     });
 
     dailyQuestionsMap[todayStr] = Math.max(dailyQuestionsMap[todayStr] || 0, dailyPerf?.total_questions_attempted || 0);
@@ -11128,16 +11178,35 @@ window.toggleQuestionStar = async function(mode, idx, showBurst = false) {
   }
  else if (mode === "quiz" && localQuizState.isFinished) {
     let priorityCount = 0;
+    let masteredStarCnt = 0;
     practiceQuestions.forEach((item, i) => {
       const isAns = localQuizState.answers[i] !== undefined;
       const isWr = isAns && !localQuizState.answers[i].isCorrect;
       const isSt = isQuestionStarred(item.id);
       if (isWr || isSt || !isAns) priorityCount++;
+      if (localQuizState.answers[i]?.isCorrect && isSt) masteredStarCnt++;
     });
     const prioBtn = document.querySelector(".quiz-chip-btn.chip-priority");
     if (prioBtn) prioBtn.textContent = `Priority (${priorityCount})`;
     const starBtn = document.querySelector(".quiz-chip-btn.chip-starred");
     if (starBtn) starBtn.textContent = `Starred (${currentSetStarCount})`;
+
+    const strip = document.querySelector(".quiz-score-banner .quiz-filter-strip");
+    let unstarBtn = strip?.querySelector(".chip-unstar-mastered");
+    if (masteredStarCnt > 0) {
+      if (!unstarBtn && strip) {
+        unstarBtn = document.createElement("button");
+        unstarBtn.type = "button";
+        unstarBtn.className = "quiz-chip-btn chip-unstar-mastered";
+        unstarBtn.title = "Remove starred status from questions answered correctly in this session";
+        unstarBtn.setAttribute("onclick", "triggerQuizUnstarMastered()");
+        strip.appendChild(unstarBtn);
+      }
+      if (unstarBtn) unstarBtn.textContent = `✨ Unstar Mastered (${masteredStarCnt})`;
+    } else if (unstarBtn) {
+      unstarBtn.remove();
+    }
+
     if (localQuizState.filter === "starred" && card) {
       card.style.display = nowStarred ? "block" : "none";
     }
@@ -11413,7 +11482,7 @@ function renderFlashcardCardDOM() {
 
           <div class="flashcard-content-scroll">
             <h3 style="font-size:17.5px; line-height:1.6; color:var(--text-main); font-weight:600; text-align:center;">
-              ${getLocalizedText(q.content)}
+              ${escapeHtmlText(getLocalizedText(q.content))}
             </h3>
           </div>
           <div style="text-align:center; font-size:11px; font-weight:700; color:var(--text-muted); font-family:var(--font-mono);">
@@ -11428,7 +11497,7 @@ function renderFlashcardCardDOM() {
             <span style="font-size:11px; font-weight:700; color:var(--text-muted);">Tap to Flip ↻</span>
           </div>
                     <div class="flashcard-content-scroll" data-fc-scroll-qid="${q.id}" style="text-align:center;">
-            <div class="flashcard-punchline">${cText}</div>
+            <div class="flashcard-punchline">${escapeHtmlText(cText)}</div>
             ${fcNote ? `
               <div class="sol-personal-note fc-note-strip" data-note-qid="${q.id}" onclick="event.stopPropagation(); openQuestionNoteSheet('flashcards', 0)" title="Tap to edit note">
                 <div class="sol-note-head">
@@ -11438,7 +11507,7 @@ function renderFlashcardCardDOM() {
                 <div class="sol-note-text">${escapeHtmlText(fcNote)}</div>
               </div>
             ` : ""}
-            <div class="flashcard-context"><strong>Takeaway Context:</strong><br/>${formatExplanation(q.explanation)}</div>
+            <div class="flashcard-context"><strong>Takeaway Context:</strong><br/>${escapeHtmlText(formatExplanation(q.explanation))}</div>
           </div>
 
           <div style="text-align:center; font-size:11px; font-weight:700; color:var(--text-muted); font-family:var(--font-mono);">
@@ -11904,7 +11973,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
     return `
       <div class="${oCls}" ${dataAttr} style="${styleStr}">
         ${isReview ? bubbleHtml : `<span class="opt-index-badge">${opt.id}</span>`}
-        <span class="${isReview ? 'sol-option-text' : 'opt-text-label'}">${getLocalizedText({ en: opt.en || opt.text, hi: opt.hi })}</span>
+        <span class="${isReview ? 'sol-option-text' : 'opt-text-label'}">${escapeHtmlText(getLocalizedText({ en: opt.en || opt.text, hi: opt.hi }))}</span>
         ${feedbackSymbol}
       </div>
     `;
@@ -11948,7 +12017,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
         ${starBtnHtml}
       </div>
     </div>
-    <div class="sol-content">${getLocalizedText(q.content)}</div>
+    <div class="sol-content">${escapeHtmlText(getLocalizedText(q.content))}</div>
     <div id="${mode}Opts_${idx}">${oHtml}</div>
     <div id="${mode}Note_${idx}" class="sol-personal-note" data-note-qid="${q.id}" data-note-mode="${mode}" data-note-idx="${idx}" onclick="openQuestionNoteSheet('${mode}', ${idx})" style="display:${canShowNoteNow ? 'block' : 'none'};" title="Tap to edit note">
       <div class="sol-note-head">
@@ -11957,7 +12026,7 @@ function buildQuestionCardDOM(q, idx, mode, stateObj) {
       </div>
       <div class="sol-note-text">${escapeHtmlText(existingNote)}</div>
     </div>
-    <div id="${mode}Exp_${idx}" class="sol-explanation" style="display:${(isRead || showExp) ? 'block' : 'none'};"><strong>Explanation:</strong><br/>${formatExplanation(q.explanation)}</div>
+    <div id="${mode}Exp_${idx}" class="sol-explanation" style="display:${(isRead || showExp) ? 'block' : 'none'};"><strong>Explanation:</strong><br/>${escapeHtmlText(formatExplanation(q.explanation))}</div>
   `;
 
   // 4. Attach Click Handlers for Live Quiz
@@ -13160,6 +13229,7 @@ const noteVoiceEngine = {
   _autoStopTimer: null,
   _tickTimer: null,
   _recordStartMs: 0,
+  _aiFallbackUntil: 0,
   lang: appStorage.get("note_voice_lang", "auto"), // "auto" | "en-IN" | "hi-IN"
   maxLen: 500,
 
@@ -13211,10 +13281,13 @@ const noteVoiceEngine = {
     const ta = document.getElementById("inputQuestionNoteText");
     if (ta && window.innerWidth <= 768) ta.blur();
 
-    if (this.isAISupported()) {
+    const useAI = this.isAISupported() && Date.now() >= (this._aiFallbackUntil || 0);
+    if (useAI) {
       await this.startAI();
     } else if (this.isNativeSupported()) {
       this.startNative();
+    } else if (this.isAISupported()) {
+      await this.startAI();
     } else {
       showSelectionToast("Voice input not supported in this browser");
     }
@@ -13331,7 +13404,12 @@ const noteVoiceEngine = {
       }
     } catch (err) {
       console.warn("AI transcription fallback:", err);
-      showSelectionToast("⚠️ AI voice unavailable — try again or use offline mic");
+      if (this.isNativeSupported()) {
+        this._aiFallbackUntil = Date.now() + 5 * 60 * 1000;
+        showSelectionToast("⚠️ AI voice unavailable — switched to device mic. Tap Speak again.");
+      } else {
+        showSelectionToast("⚠️ AI voice unavailable — try again shortly");
+      }
     } finally {
       this.isProcessing = false;
       this.syncUI("");
@@ -14148,8 +14226,8 @@ window.openQuestionFlagSheet = function(mode, idx) {
       <button type="button" class="btn-close-sheet" onclick="closeQuestionFlagSheet()">✕</button>
     </div>
     <div class="flag-sheet-body">
-      <div class="flag-gps-preview" title="${resolvedSubject} › ${resolvedTopic} › ${resolvedTestTitle} (Q.${activeFlagTarget.question_number})">
-        📍 ${resolvedSubject} › ${resolvedTopic} › ${resolvedTestTitle} • Q.${activeFlagTarget.question_number}
+      <div class="flag-gps-preview" title="${escapeHtmlText(resolvedSubject)} › ${escapeHtmlText(resolvedTopic)} › ${escapeHtmlText(resolvedTestTitle)} (Q.${activeFlagTarget.question_number})">
+        📍 ${escapeHtmlText(resolvedSubject)} › ${escapeHtmlText(resolvedTopic)} › ${escapeHtmlText(resolvedTestTitle)} • Q.${activeFlagTarget.question_number}
       </div>
       <div class="flag-reasons-grid">
         ${FLAG_REASONS.map(r => `
@@ -14387,12 +14465,12 @@ function renderAuditQueueModalBody() {
     : filtered.map(item => `
         <div class="audit-flag-item">
           <div class="audit-flag-top">
-            <span class="audit-reason-tag">🚩 ${item.reason}</span>
-            <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted); font-weight:700;">ID: ${item.question_id}</span>
+            <span class="audit-reason-tag">🚩 ${escapeHtmlText(item.reason)}</span>
+            <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted); font-weight:700;">ID: ${escapeHtmlText(item.question_id)}</span>
           </div>
-          <div class="audit-gps-path">${item.subject} › ${item.topic} › ${item.test_title} • Q.${item.question_number}</div>
-          <div class="audit-q-snippet">${item.question_preview}</div>
-          ${item.note ? `<div class="audit-user-note">Note: ${item.note}</div>` : ""}
+          <div class="audit-gps-path">${escapeHtmlText(item.subject)} › ${escapeHtmlText(item.topic)} › ${escapeHtmlText(item.test_title)} • Q.${item.question_number}</div>
+          <div class="audit-q-snippet">${escapeHtmlText(item.question_preview)}</div>
+          ${item.note ? `<div class="audit-user-note">Note: ${escapeHtmlText(item.note)}</div>` : ""}
           <div class="audit-item-actions">
             <button type="button" class="btn-audit-verify" onclick="verifyFlaggedQuestion('${item.question_id}')">↗ Verify</button>
             <button type="button" class="btn-audit-copy" onclick="copyFlaggedGpsText('${item.question_id}')">📋 Copy</button>

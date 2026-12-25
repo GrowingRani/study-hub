@@ -356,7 +356,7 @@ body.sunday-mode .yt-booster-strip:not(.is-clean) .yt-booster-strip-icon { backg
 .yt-stage-card:hover { transform: translateY(-2px); border-color: var(--tcs-blue-accent) !important; }
 .yt-media-thumb { display: none; }
 .yt-stage-card-body { display: flex; flex-direction: column; justify-content: space-between; flex: 1; min-width: 0; gap: 7px; }
-.yt-quiet-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; margin-top: auto; border-top: 1px dashed var(--border-color); font-size: 11px; }
+.yt-quiet-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; padding-top: 8px; margin-top: auto; border-top: 1px dashed var(--border-color); font-size: 11px; }
 .yt-quiet-cta { font-size: 11px; font-weight: 800; color: var(--tcs-blue-accent); display: inline-flex; align-items: center; gap: 3px; transition: transform 0.15s ease; }
 .yt-stage-card:hover .yt-quiet-cta { transform: translateX(2px); }
 .btn-move-today { height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--tcs-blue-border-subtle); background: var(--tcs-blue-bg-subtle); color: var(--tcs-blue-accent); font-size: 10.5px; font-weight: 800; cursor: pointer; white-space: nowrap; transition: all 0.15s ease; }
@@ -561,6 +561,8 @@ body.dark-theme .set-meta-pin-tag { color: #f87171 !important; }
 .staging-domain-chip .chip-count { font-family: var(--font-mono); font-size: 10px; opacity: 0.8; background: var(--bg-surface-hover); padding: 1px 6px; border-radius: 10px; }
 .staging-domain-chip.active .chip-count { background: var(--tcs-blue-accent); color: var(--text-inverse); }
 
+.staging-floating-dock { position: fixed; bottom: calc(var(--safe-bottom) + 20px); left: 50%; transform: translateX(-50%); width: min(500px, calc(100% - 32px)); border-radius: 40px; z-index: 1200; animation: dockSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+body.staging-active #viewLibrary .catalog-viewport { padding-bottom: calc(var(--safe-bottom) + 92px); }
 .dock-content { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px 10px 16px; background: var(--bg-glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1.5px solid var(--tcs-blue-border-subtle); border-radius: 40px; box-shadow: var(--shadow-lg); }
 .dock-meta-group { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
 .dock-radar-pulse { position: relative; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -705,7 +707,7 @@ body.dark-theme .theme-mistake-briefing #briefingStatusBadge { background: rgba(
 /* ==========================================================================
    7. RICH SET TILE CARD & ACTION FOOTER (🚨 ROOT CASCADE PROTECTED)
    ========================================================================== */
-.swipe-item-wrapper { position: relative; border-radius: 8px; width: 100%; display: flex; flex-direction: column; box-sizing: border-box; touch-action: pan-y !important; -webkit-touch-callout: none !important; }
+.swipe-item-wrapper { position: relative; border-radius: 8px; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; display: flex; flex-direction: column; box-sizing: border-box; touch-action: pan-y !important; -webkit-touch-callout: none !important; }
 .swipe-action-backdrop { position: absolute; inset: 0; background: var(--bg-surface-elevated); display: flex; align-items: center; justify-content: flex-end; padding-right: 18px; color: var(--text-muted); border-radius: 8px; z-index: 1; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; opacity: 0; pointer-events: none; transition: opacity 0.14s ease, background 0.18s ease, color 0.18s ease; }
 .swipe-item-wrapper.is-swiping .swipe-action-backdrop { opacity: 1; pointer-events: auto; }
 .swipe-action-backdrop.is-active-threshold { background: var(--danger-gradient, linear-gradient(135deg, #b91c1c, #dc2626)) !important; color: #ffffff !important; }
@@ -2223,8 +2225,10 @@ body.dark-theme .btn-note-pin-toggle.active { background: rgba(239, 68, 68, 0.18
   .btn-yt-circle-add, .btn-hero-pin-topic { width: 36px !important; height: 36px !important; }
   .yt-stage-filter-bar { padding-bottom: 10px !important; margin-bottom: 10px !important; flex-wrap: nowrap !important; }
   .yt-hero-dots-desk, .yt-filter-search-pill { display: none !important; }
-  .yt-playlist-stage .yt-stage-grid, .sets-card-grid { display: grid !important; grid-template-columns: 1fr !important; gap: 9px !important; }
-  .yt-completed-grid { grid-template-columns: 1fr; gap: 9px; }
+  .yt-playlist-stage .yt-stage-grid, .sets-card-grid { display: grid !important; grid-template-columns: minmax(0, 1fr) !important; gap: 9px !important; }
+  .yt-completed-grid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .yt-stage-card .set-score-info { flex: 1; min-width: 0; }
+  .yt-stage-card .btn-move-today { flex-shrink: 0; height: 22px; padding: 0 7px; font-size: 9.5px; }
   .yt-stage-card .set-title-done-check { display: none !important; }
   .yt-stage-card { flex-direction: row !important; align-items: center !important; padding: 9px 10px !important; gap: 11px !important; }
   .yt-media-thumb { display: flex !important; flex-direction: column; align-items: center; justify-content: center; position: relative; width: 80px; height: 52px; border-radius: 8px; background: linear-gradient(135deg, var(--bg-surface-elevated), var(--bg-surface-hover)); border: 1px solid var(--border-color); flex-shrink: 0; }
