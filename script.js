@@ -654,6 +654,7 @@ let catalogBySubjectMap = new Map();
 let catalogByTopicMap = new Map();
 let sortedCatalogSubjects = [];
 let attemptsByTestMap = new Map();
+let bestScoreByTestMap = new Map();
 let attemptedTodayTestIdSet = new Set();
 let attemptedTodayDateKey = "";
 let _attemptHistoryPromise = null;
@@ -705,16 +706,21 @@ function rebuildDataIndexes() {
 
   const todayStr = getLocalDateString();
   const grouped = new Map();
+  const bestScores = new Map();
   const todaySet = new Set();
   (userAttemptHistory || []).forEach(att => {
     const tid = String(att.test_id);
     if (!grouped.has(tid)) grouped.set(tid, []);
     grouped.get(tid).push(att);
+    const sc = parseFloat(att.score) || 0;
+    const prevBest = bestScores.get(tid);
+    if (prevBest === undefined || sc > prevBest) bestScores.set(tid, sc);
     if (Number(att.test_id) > 0 && getAttemptLocalDate(att.attempt_date) === todayStr) {
       todaySet.add(tid);
     }
   });
   attemptsByTestMap = grouped;
+  bestScoreByTestMap = bestScores;
   attemptedTodayTestIdSet = todaySet;
   attemptedTodayDateKey = todayStr;
 }
@@ -2325,10 +2331,10 @@ function setupAppEvents() {
     if (aErr) aErr.style.display = "none"; 
   });
 
-    fForgot?.addEventListener("submit", async (e) => {
+  fForgot?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = document.getElementById("inputForgotEmail")?.value.trim().toLowerCase();
-    const btn = document.getElementById("btnSendForgotOtp") || document.getElementById("btnSendResetLink");
+    const btn = document.getElementById("btnSendForgotOtp");
     if (!email) return showAuthNotice("Please enter your registered email.");
 
     if (aErr) aErr.style.display = "none";
@@ -2342,7 +2348,7 @@ function setupAppEvents() {
     } catch (err) {
       showAuthNotice(err.message || "Failed to send reset link.");
     } finally {
-      if (btn) { btn.innerText = "Send Recovery Link"; btn.disabled = false; }
+      if (btn) { btn.innerText = "Send Password Recovery Link"; btn.disabled = false; }
     }
   });
 
@@ -2481,8 +2487,12 @@ function setupAppEvents() {
     };
   });
 
+  let _topicSearchDebounce = null;
   document.getElementById("topicSearchInput")?.addEventListener("input", () => {
-    if (document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
+    if (_topicSearchDebounce) clearTimeout(_topicSearchDebounce);
+    _topicSearchDebounce = setTimeout(() => {
+      if (document.getElementById("setsExplorerStage")?.style.display === "block") renderTopicSets();
+    }, 110);
   });
 
   document.getElementById("btnSaveNext")?.addEventListener("click", () => { if (!userResponses[currentIndex]) return; userResponses[currentIndex].status = (userResponses[currentIndex].selected !== null) ? 2 : 1; if (activeTest?.sprintSeconds > 0) userResponses[currentIndex].locked = true; advanceNextQuestion(); });
@@ -3108,7 +3118,7 @@ function renderBriefingScopeBar(testId, totalCount, weakSnap = null) {
   }
 
   if (!options.some(o => o.key === activeBriefingScope)) activeBriefingScope = "all";
-  activeBriefingScopeMeta = { testId, totalCount, weakCount, starredCount, options };
+  activeBriefingScopeMeta = { options };
 
   const sig = options.map(o => `${o.key}:${o.count}`).join("|");
   if (bar.dataset.sig !== sig) {
@@ -3421,10 +3431,11 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
   modal.style.pointerEvents = "auto";
 };
 
-window.closeMissionBriefingModal = function() {
+window.closeMissionBriefingModal = function(preserveSprint = false) {
   _briefingScopeFetchSeq++;
   activeBriefingScope = "all";
   activeBriefingScopeMeta = null;
+  if (!preserveSprint) setSprintTimerSetting(0);
   const scopeBarEl = document.getElementById("briefingScopeBar");
   if (scopeBarEl) { scopeBarEl.style.display = "none"; scopeBarEl.dataset.sig = ""; }
   renderBriefingAttemptHistory(null);
@@ -3448,7 +3459,7 @@ window.executeBriefingMode = function(mode) {
     return;
   }
 
-  closeMissionBriefingModal();
+  closeMissionBriefingModal(normalizedMode === 'exam');
   if (tId === null || tId === undefined) return;
   
   if (tId === -1) {
@@ -3896,8 +3907,8 @@ async function mountDashboard() {
   const isSun = isSunday();
   document.body.classList.toggle("sunday-mode", isSun);
 
-  const pTag = document.getElementById("dashPortalTag") || document.querySelector("#viewDashboard .portal-tag");
-  const pSub = document.getElementById("dashPortalSub") || document.querySelector("#viewDashboard .portal-sub");
+  const pTag = document.querySelector("#viewDashboard .portal-tag");
+  const pSub = document.querySelector("#viewDashboard .portal-sub");
   if (pTag) pTag.innerText = isSun ? "REVISION PROTOCOL" : "HOME";
   if (pSub) pSub.innerText = isSun ? "Sunday Crucible Deck" : "Execution Deck";
 
@@ -3925,7 +3936,7 @@ async function mountDashboard() {
   const isOverdriveInit = !isSun && cachedCount >= 100;
   const attFillInit = document.getElementById("centuryAttemptedFill");
   const masFillInit = document.getElementById("centuryMasteredFill");
-  const trackInit = attFillInit?.parentElement || document.querySelector(".multi-tier-track") || document.querySelector(".century-progress-track");
+  const trackInit = attFillInit?.parentElement || document.querySelector(".multi-tier-track");
   const savedSunPoolInit = (isSun && roll) ? appStorage.getJSON(`daily_booster_pool_${roll}_${getLocalDateString()}`, []) : [];
   const sunPoolTotalInit = savedSunPoolInit.length;
 
@@ -4440,7 +4451,7 @@ function getSetScoreMeta(testId, defaultQuestions = 10) {
 
   const attempts = attemptsByTestMap.get(tidStr) || [];
   const isAtt = attempts.length > 0;
-  const bestScore = isAtt ? Math.max(...attempts.map(a => parseFloat(a.score))) : 0;
+  const bestScore = isAtt ? (bestScoreByTestMap.get(tidStr) ?? 0) : 0;
   const bestPct = (maxMarks > 0 && isAtt) ? (bestScore / maxMarks) * 100 : 0;
   const status = isAtt ? (bestPct >= 100 ? 'mastered' : 'revise') : 'unattempted';
 
@@ -4914,6 +4925,7 @@ async function renderHomePlaylists() {
       `;
     }
 
+    const prevRailScroll = deckContainer.querySelector(".yt-playlists-rail .yt-folder-list")?.scrollTop || 0;
     const isMobileStageNow = isMobilePlaylistStageOpen && window.innerWidth <= 768;
     const shouldSlideInStage = isMobileStageNow && animateNextMobileStageEntry;
     animateNextMobileStageEntry = false;
@@ -4936,6 +4948,11 @@ async function renderHomePlaylists() {
         ${stageHtml}
       </section>
     `;
+    if (prevRailScroll > 0) {
+      const newRailList = deckContainer.querySelector(".yt-playlists-rail .yt-folder-list");
+      if (newRailList) newRailList.scrollTop = prevRailScroll;
+    }
+
     if (ytStageSearchQuery) filterYtStageSets(ytStageSearchQuery);
     // 🎯 6. DECOUPLED CENTURY BAROMETER TELEMETRY (PURE UNIQUE ATTEMPTS & HONEST MASTERY)
     const actualAttemptedCount = dailyPerf?.total_questions_attempted || 0;
@@ -4997,7 +5014,7 @@ async function renderHomePlaylists() {
           masFill = document.getElementById("centuryMasteredFill"), 
           meterText = document.getElementById("centuryLoadText"),
           subText = document.getElementById("centurySubtitleText");
-    const trackElement = attFill?.parentElement || document.querySelector(".multi-tier-track") || document.querySelector(".century-progress-track");
+    const trackElement = attFill?.parentElement || document.querySelector(".multi-tier-track");
 
     // (A) Dual-Scale Fills (Green = Correct, Red = Errors)
     if (attFill) attFill.style.width = attPct + "%"; 
@@ -5664,7 +5681,9 @@ window.clearDeskYtStageSearch = () => clearDeskStageSearchByScope("dashboard");
 window.filterYtStageSets = (rawQuery) => filterStageSetsByScope("dashboard", rawQuery);
 
 window.selectDashboardPlaylist = function(pId) {
-  if (String(activeDashboardPlaylistId) !== String(pId)) {
+  const isSame = String(activeDashboardPlaylistId) === String(pId);
+  if (isSame && window.innerWidth > 768) return;
+  if (!isSame) {
     ytStageFilter = "all";
     ytStageSort = "default";
     ytStageSearchQuery = "";
@@ -5677,6 +5696,7 @@ window.selectDashboardPlaylist = function(pId) {
     renderHomePlaylists();
   }
 };
+
 
 window.openMobilePlaylistStage = function(pId, pushHistory = true) {
   if (String(activeDashboardPlaylistId) !== String(pId)) {
@@ -7236,6 +7256,7 @@ window.launchCustomMultiSubjectMock = async function() {
       : `${sectionsMeta[0].name} (All Topics)`;
 
     closeCustomMockModal();
+    setSprintTimerSetting(0);
     mountExamSession({
       id: -6,
       title: mockTitle,
@@ -7910,10 +7931,6 @@ function renderTopicSets() {
   const tel = showUtilities ? getSubjectMistakeTelemetry(activeSubject) : { inReviewCount: 0, clearedCount: 0, dueCount: 0, freshCount: 0, loopCount: 0, dueMistakes: [] };
   const starTel = showUtilities ? getStarredTelemetry(activeSubject, activeStarredTopicFilter) : { totalCount: 0, filteredCount: 0, filteredStarred: [], topicCounts: [] };
   const subNotesTel = showUtilities ? getSubjectNotesTelemetry(activeSubject) : { allNotes: [], totalCount: 0, ruleCount: 0, qNoteCount: 0, topicCounts: [] };
-  const hasVault = showUtilities;
-  const hasStarredVault = showUtilities;
-  const hasNotesVault = showUtilities;
-
   const validKeys = [
     ...(showUtilities ? ["__vault__", "__starred__", "__notes__"] : []),
     ...topicEntries.map(t => t.topicName)
@@ -8016,7 +8033,7 @@ function renderTopicSets() {
 
 
   let stageContentHtml = "";
-  if (activeLibTopicKey === "__vault__" && hasVault) {
+  if (activeLibTopicKey === "__vault__" && showUtilities) {
     const isCaughtUp = tel.dueCount === 0;
     const CHUNK_SIZE = 25;
     const totalChunks = Math.ceil(tel.dueCount / CHUNK_SIZE);
@@ -8085,7 +8102,7 @@ function renderTopicSets() {
         ${chunkTilesHtml || `<div style="text-align:center; padding:24px 14px; color:var(--success-dark); font-size:12.5px; font-weight:700; grid-column:1 / -1;">✓ Zero reviews due today! Upcoming spaced intervals will appear automatically.</div>`}
       </div>
     `;
-  } else if (activeLibTopicKey === "__starred__" && hasStarredVault) {
+  } else if (activeLibTopicKey === "__starred__" && showUtilities) {
     const CHUNK_SIZE = 25;
     const pool = starTel.filteredStarred || [];
     const totalChunks = pool.length > 0 ? Math.ceil(pool.length / CHUNK_SIZE) : 0;
@@ -8152,7 +8169,7 @@ function renderTopicSets() {
       </div>
     `;
 
-  } else if (activeLibTopicKey === "__notes__" && hasNotesVault) {
+  } else if (activeLibTopicKey === "__notes__" && showUtilities) {
     stageContentHtml = buildSubjectNotesStageHtml(activeSubject, stageTopBarHtml);
   } else {
     const activeTopic = topicEntries.find(t => t.topicName === activeLibTopicKey) || topicEntries[0];
@@ -10408,9 +10425,9 @@ window.fetchStudentAnalytics = async function(isSilent = false) {
       past7,
       todayStr,
       dailyQuestionsMap,
-      atts,
-      attnd
+      atts
     };
+
 
     // 🎯 6. DISPATCH TO DEDICATED SUB-ENGINES
     if (isSilent && document.getElementById("viewAnalytics")?.style.display !== "flex") {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Study Hub - Industrial Assessment Portal</title>
-  <link rel="stylesheet" href="style.css?v=4.6">
+  <link rel="stylesheet" href="style.css?v=4.7">
   <link rel="manifest" href="./manifest.json" crossorigin="use-credentials">
 
   <meta name="theme-color" content="#080c14">
@@ -588,12 +588,12 @@
 
         <!-- CARD 4: Subject-Wise Leak Matrix (Swipeable Carousel) -->
         <div class="profile-section-card deck-audit" id="negativeBleedCard">
-          <div class="staging-queues-header" style="margin-bottom: 6px; justify-content: space-between; align-items: center;">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
             <div>
               <h4 style="font-size:14.5px; font-weight:800; color:var(--tcs-blue-header); margin:0;">Subject-Wise Leak Matrix</h4>
               <p style="font-size:11px; color:var(--text-muted); margin:2px 0 0 0;">Negative marking penalty (-0.50) audit</p>
             </div>
-            <span class="playlist-status-tag" id="bleedRatioBadge" style="background:var(--danger-bg-subtle); color:var(--danger-dark); border-color:var(--danger-border); white-space:nowrap;">-0 MARKS LOST</span>
+            <span id="bleedRatioBadge" style="background:var(--danger-bg-subtle); color:var(--danger-dark); border-color:var(--danger-border); white-space:nowrap;">-0 MARKS LOST</span>
           </div>
 
           <!-- 🎯 HORIZONTAL SWIPEABLE TRACK -->
@@ -1082,8 +1082,8 @@
           <div class="briefing-scope-bar" id="briefingScopeBar" style="display: none;"></div>
 
           <!-- 🔀 COMPACT INLINE CONTROLS ROW (MODES LABEL + SHUFFLE PILL) -->
-          <div class="briefing-controls-row" id="briefingPrefBar">
-            <span class="briefing-controls-label">PRACTICE &amp; STUDY</span>
+          <div class="briefing-controls-row">
+            <span class="briefing-controls-label">SELECT MODE</span>
             <label class="briefing-shuffle-pill" for="toggleShuffleMode" title="Randomize question sequence">
               <input type="checkbox" id="toggleShuffleMode" class="briefing-shuffle-input" onchange="toggleShuffleSetting(this.checked)">
               <span class="briefing-shuffle-face">
@@ -1169,8 +1169,10 @@
             <div class="briefing-mode-card mode-exam" onclick="executeBriefingMode('exam')">
               <div class="briefing-mode-top">
                 <div class="briefing-mode-icon-box mode-icon-exam">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                    <line x1="8" y1="21" x2="16" y2="21"></line>
+                    <line x1="12" y1="17" x2="12" y2="21"></line>
                   </svg>
                 </div>
                 <span class="briefing-mode-tag tag-exam">TCS SIMULATION</span>
@@ -1591,6 +1593,6 @@
       <span id="selectionToastText" class="toast-message">Added to Playlist</span>
     </div>
   </div>
-  <script src="script.js?v=4.6"></script>
+  <script src="script.js?v=4.7"></script>
 </body>
 </html>
