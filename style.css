@@ -881,6 +881,11 @@ body.dark-theme .selection-toast { background: #1e293b; border-color: rgba(56, 1
 .bh-delta.down { color: var(--danger-dark); }
 .bh-delta.flat { color: var(--text-muted); }
 
+/* 🎯 PRE-FLIGHT QUESTION SCOPE SELECTOR (REUSES SEGMENTED SLIDING ENGINE) */
+.briefing-scope-bar { display: none; flex-direction: column; gap: 6px; padding: 10px 22px; background: var(--bg-panel); border-bottom: 1px solid var(--border-color); flex-shrink: 0; }
+.briefing-mode-card.is-scope-locked { opacity: 0.46; pointer-events: none; filter: grayscale(0.25); }
+.briefing-mode-card.is-scope-locked .briefing-mode-tag { background: var(--bg-surface-elevated); color: var(--text-muted); border-color: var(--border-color); }
+
 /* 🔀 PRE-FLIGHT SESSION PREFERENCES & SLEEK SHUFFLE TOGGLE */
 
 .briefing-pref-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 22px; background: var(--bg-panel); border-bottom: 1px solid var(--border-color); gap: 12px; flex-shrink: 0; transition: background 0.15s ease; }
@@ -1251,12 +1256,12 @@ body.dark-theme .btn-subset-exit.is-full { background: var(--bg-surface-hover); 
 #btnSolutionsModeSwitcher[data-scope-tone="is-skipped"] { border-color: var(--tcs-blue-border-subtle) !important; background: var(--tcs-blue-bg-subtle) !important; color: var(--tcs-blue-accent) !important; }
 
 .mode-switcher-scope-bar { display: none; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.mode-switcher-scope-track { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 11px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06); }
+.mode-switcher-scope-track { position: relative; display: grid; grid-template-columns: repeat(var(--scope-cols, 2), minmax(0, 1fr)); padding: 3px; border-radius: 11px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06); }
 body.dark-theme .mode-switcher-scope-track { background: var(--bg-primary); border-color: var(--border-color); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45); }
 
-.scope-sliding-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 8px; background: var(--bg-panel); border: 1px solid var(--border-color); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.10), 0 1px 1px rgba(15, 23, 42, 0.04); z-index: 1; pointer-events: none; transform: translate3d(0, 0, 0); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background-color 0.2s ease; }
+.scope-sliding-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--scope-cols, 2)); border-radius: 8px; background: var(--bg-panel); border: 1px solid var(--border-color); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.10), 0 1px 1px rgba(15, 23, 42, 0.04); z-index: 1; pointer-events: none; transform: translate3d(calc(var(--scope-idx, 0) * 100%), 0, 0); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background-color 0.2s ease; }
 body.dark-theme .scope-sliding-thumb { background: var(--bg-surface-hover); border-color: var(--border-hover); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.05); }
-.mode-switcher-scope-track[data-active="full"] .scope-sliding-thumb { transform: translate3d(100%, 0, 0); border-color: var(--tcs-blue-border-subtle); }
+.mode-switcher-scope-track[data-active="full"] .scope-sliding-thumb { border-color: var(--tcs-blue-border-subtle); }
 .mode-switcher-scope-track[data-active="subset"][data-tone="is-starred"] .scope-sliding-thumb { border-color: var(--warning-border); }
 .mode-switcher-scope-track[data-active="subset"][data-tone="is-weak"] .scope-sliding-thumb { border-color: var(--danger-border); }
 .mode-switcher-scope-track[data-active="subset"][data-tone="is-marked"] .scope-sliding-thumb { border-color: rgba(124, 58, 237, 0.34); }
@@ -2453,6 +2458,8 @@ body.dark-theme .btn-note-pin-toggle.active { background: rgba(239, 68, 68, 0.18
   .briefing-status-tag { font-size: 8.5px !important; padding: 1.5px 6px !important; }
   .briefing-history-toggle { padding: 7px 16px !important; font-size: 11px !important; }
   .briefing-history-list { padding-left: 16px !important; padding-right: 16px !important; }
+  .briefing-scope-bar { padding: 8px 16px !important; gap: 5px !important; }
+  .briefing-scope-bar .btn-scope-opt { height: 32px; gap: 4.5px; padding: 0 5px; font-size: 11px; }
   .briefing-pref-bar { padding: 8px 16px !important; background: var(--bg-panel) !important; border-bottom: 1px dashed var(--border-color) !important; }
   .pref-bar-left { gap: 8px !important; }
   .pref-icon { width: 18px !important; height: 18px !important; background: transparent !important; border: none !important; border-radius: 0 !important; color: var(--text-muted) !important; }

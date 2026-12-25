@@ -619,6 +619,9 @@ window.jumpToPinnedSubtopic = function(subName, topicName) {
 
 // 🚀 PRE-FLIGHT MISSION BRIEFING, SHUFFLE & SPRINT STATE (DEFAULT: OFF)
 let activeBriefingTestId = null;
+let activeBriefingScope = "all"; // "all" | "last_weak" | "starred"
+let activeBriefingScopeMeta = null;
+let _briefingScopeFetchSeq = 0;
 let activeMistakeChunkIndex = 0;
 let isShuffleEnabled = false;
 let selectedSprintSeconds = 0;
@@ -1595,12 +1598,14 @@ window.addEventListener("popstate", function(e) {
   }
 
   if (currentActiveView === 'viewPractice') {
-    if (activePracticeSubset) {
+    if (activePracticeSubset && (!activePracticeSubset.directLaunch || pendingSubsetExitMode)) {
       const targetMode = pendingSubsetExitMode || "read";
       pendingSubsetExitMode = null;
       exitPracticeSubsetDrill(targetMode, true);
       return;
     }
+    activePracticeSubset = null;
+    pendingSubsetExitMode = null;
     isExamFinished = true;
     if (e.state && e.state.view) {
       renderViewDOM(e.state.view);
@@ -2986,6 +2991,123 @@ function renderBriefingAttemptHistory(attempts, maxMarks = 20) {
   wrap.style.display = "block";
 }
 
+function getWeakSnapshotUniqueCount(snap) {
+  if (!snap) return 0;
+  return new Set([...snap.wrongSet, ...snap.skippedSet, ...snap.markedSet]).size;
+}
+
+function syncBriefingScopeUI() {
+  const bar = document.getElementById("briefingScopeBar");
+  const modal = document.getElementById("missionBriefingModal");
+  const meta = activeBriefingScopeMeta;
+  if (!bar || !modal || !meta || !meta.options?.length) {
+    if (bar) bar.style.display = "none";
+    return;
+  }
+
+  const activeIdx = Math.max(0, meta.options.findIndex(o => o.key === activeBriefingScope));
+  const activeOpt = meta.options[activeIdx] || meta.options[0];
+  activeBriefingScope = activeOpt.key;
+
+  const track = bar.querySelector(".mode-switcher-scope-track");
+  if (track) {
+    track.style.setProperty("--scope-cols", String(meta.options.length));
+    track.style.setProperty("--scope-idx", String(activeIdx));
+    track.setAttribute("data-active", activeOpt.key === "all" ? "full" : "subset");
+    track.setAttribute("data-tone", activeOpt.tone || "");
+  }
+
+  bar.querySelectorAll(".btn-scope-opt[data-bscope]").forEach(btn => {
+    const isAct = btn.getAttribute("data-bscope") === activeOpt.key;
+    btn.classList.toggle("active", isAct);
+    btn.setAttribute("aria-pressed", String(isAct));
+  });
+
+  const hintEl = bar.querySelector("#briefingScopeHint");
+  if (hintEl) {
+    const isFull = activeOpt.key === "all";
+    hintEl.setAttribute("data-scope", isFull ? "full" : "subset");
+    hintEl.setAttribute("data-tone", activeOpt.tone || "");
+    const textEl = hintEl.querySelector(".scope-hint-text");
+    if (textEl) {
+      textEl.textContent = isFull
+        ? `ALL ${meta.totalCount} QUESTIONS • EXAM UNLOCKED`
+        : `DRILLING ${activeOpt.count} ${activeOpt.label.toUpperCase()} • EXAM LOCKED`;
+    }
+  }
+
+  const examCard = modal.querySelector(".briefing-mode-card.mode-exam");
+  if (examCard) {
+    const isLocked = activeOpt.key !== "all";
+    examCard.classList.toggle("is-scope-locked", isLocked);
+    const tagEl = examCard.querySelector(".briefing-mode-tag");
+    if (tagEl) {
+      tagEl.innerText = isLocked ? "FULL SET ONLY" : (isSunday() ? "SUNDAY PROTOCOL" : "TCS SIMULATION");
+    }
+  }
+}
+
+function renderBriefingScopeBar(testId, totalCount, weakSnap = null) {
+  const bar = document.getElementById("briefingScopeBar");
+  if (!bar) return;
+
+  const weakCount = getWeakSnapshotUniqueCount(weakSnap);
+  const starredCount = (userStarredQuestions || []).filter(s => String(s.test_id) === String(testId)).length;
+
+  if (weakCount <= 0 && starredCount <= 0) {
+    activeBriefingScope = "all";
+    activeBriefingScopeMeta = null;
+    bar.style.display = "none";
+    bar.dataset.sig = "";
+    const examCard = document.querySelector("#missionBriefingModal .briefing-mode-card.mode-exam");
+    examCard?.classList.remove("is-scope-locked");
+    return;
+  }
+
+  const options = [
+    { key: "all", label: "Full", icon: DRILL_FILTER_SVGS.layers, count: totalCount, cls: "is-full-opt", tone: "" }
+  ];
+  if (weakCount > 0) {
+    options.push({ key: "last_weak", label: "Last Weak", icon: DRILL_FILTER_SVGS.target, count: weakCount, cls: "is-weak", tone: "is-weak" });
+  }
+  if (starredCount > 0) {
+    options.push({ key: "starred", label: "Starred", icon: DRILL_FILTER_SVGS.starred, count: starredCount, cls: "is-starred", tone: "is-starred" });
+  }
+
+  if (!options.some(o => o.key === activeBriefingScope)) activeBriefingScope = "all";
+  activeBriefingScopeMeta = { testId, totalCount, weakCount, starredCount, options };
+
+  const sig = options.map(o => `${o.key}:${o.count}`).join("|");
+  if (bar.dataset.sig !== sig) {
+    bar.dataset.sig = sig;
+    bar.innerHTML = `
+      <div class="mode-switcher-scope-track" role="group" aria-label="Question Scope">
+        <span class="scope-sliding-thumb" aria-hidden="true"></span>
+        ${options.map(opt => `
+          <button type="button" class="btn-scope-opt ${opt.cls}" data-bscope="${opt.key}" onclick="setBriefingScope('${opt.key}')">
+            <span class="scope-opt-icon">${opt.icon}</span>
+            <span class="scope-opt-label">${opt.label}</span>
+            <span class="scope-opt-count">${opt.count}</span>
+          </button>
+        `).join("")}
+      </div>
+      <div class="scope-micro-hint" id="briefingScopeHint">
+        <span class="scope-hint-dot" aria-hidden="true"></span>
+        <span class="scope-hint-text"></span>
+      </div>
+    `;
+  }
+
+  bar.style.display = "flex";
+  syncBriefingScopeUI();
+}
+
+window.setBriefingScope = function(scopeKey) {
+  if (!activeBriefingScopeMeta?.options?.some(o => o.key === scopeKey)) return;
+  activeBriefingScope = scopeKey;
+  syncBriefingScopeUI();
+};
+
 window.openMissionBriefingModal = async function(testId, bypassSundayCheck = false, chunkIndex = 0, topicFilter = "all") {
 
   if (testId === -3) {
@@ -3016,11 +3138,19 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
     }
   }
 
+  const scopeSeq = ++_briefingScopeFetchSeq;
   activeBriefingTestId = testId;
+  activeBriefingScope = "all";
+  activeBriefingScopeMeta = null;
   const modal = document.getElementById("missionBriefingModal");
   if (!modal) return;
 
+  const scopeBarEl = document.getElementById("briefingScopeBar");
+  if (scopeBarEl) { scopeBarEl.style.display = "none"; scopeBarEl.dataset.sig = ""; }
+  modal.querySelector(".briefing-mode-card.mode-exam")?.classList.remove("is-scope-locked");
+
   renderBriefingAttemptHistory(null);
+
   const shufToggle = document.getElementById("toggleShuffleMode");
   if (shufToggle) shufToggle.checked = isShuffleEnabled;
   setSprintTimerSetting(selectedSprintSeconds);
@@ -3234,6 +3364,16 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
       ? `★ Best: ${bestScore}/${maxMarks} (${Math.round(pct)}%) • ${attempts.length} Att`
       : `★ Best: Untested`;
     renderBriefingAttemptHistory(attempts, maxMarks);
+
+    const tidKey = String(testId);
+    const cachedSnap = lastAttemptWeakCache.get(tidKey) || null;
+    renderBriefingScopeBar(testId, qCount, cachedSnap);
+    if (isAtt && !lastAttemptWeakCache.has(tidKey)) {
+      fetchLatestWeakSnapshot(testId).then(snap => {
+        if (scopeSeq !== _briefingScopeFetchSeq || String(activeBriefingTestId) !== tidKey) return;
+        if (snap) renderBriefingScopeBar(testId, qCount, snap);
+      });
+    }
   }
 
   modal.style.setProperty("display", "flex", "important");
@@ -3241,6 +3381,11 @@ const isSun = typeof isSunday === 'function' ? isSunday() : (new Date().getDay()
 };
 
 window.closeMissionBriefingModal = function() {
+  _briefingScopeFetchSeq++;
+  activeBriefingScope = "all";
+  activeBriefingScopeMeta = null;
+  const scopeBarEl = document.getElementById("briefingScopeBar");
+  if (scopeBarEl) { scopeBarEl.style.display = "none"; scopeBarEl.dataset.sig = ""; }
   renderBriefingAttemptHistory(null);
   const modal = document.getElementById("missionBriefingModal");
   if (modal) {
@@ -3248,10 +3393,10 @@ window.closeMissionBriefingModal = function() {
     modal.style.pointerEvents = "none";
     modal.querySelector(".mission-briefing-sheet")?.classList.remove("theme-mistake-briefing");
 
-    
     // 🚀 Restore Exam card for other sets
     const examCard = modal.querySelector(".briefing-mode-card.mode-exam");
     if (examCard) {
+      examCard.classList.remove("is-scope-locked");
       examCard.style.opacity = "1";
       examCard.style.pointerEvents = "auto";
       examCard.removeAttribute("title");
@@ -3264,6 +3409,7 @@ window.closeMissionBriefingModal = function() {
 
 window.executeBriefingMode = function(mode) {
   const tId = activeBriefingTestId;
+  const chosenScope = activeBriefingScope || "all";
   closeMissionBriefingModal();
   if (tId === null || tId === undefined) return;
 
@@ -3278,9 +3424,10 @@ window.executeBriefingMode = function(mode) {
     launchStarredBankMode(normalizedMode, tId === -5, tId === -7);
   } else {
     if (normalizedMode === 'exam') {
+      if (chosenScope !== "all") return;
       launchAssessment(tId);
     } else {
-      launchPracticeMode(tId, normalizedMode);
+      launchPracticeMode(tId, normalizedMode, null, chosenScope);
     }
   }
 };
@@ -8988,6 +9135,7 @@ window.filterSolutionsView = function(filterType) {
   centerFilterChipHorizontally(document.querySelector("#solutionsFixedFilterBar .sol-filter-btn.active"));
 };
 const DRILL_FILTER_SVGS = {
+  layers: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`,
   starred: `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`,
   target: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="4"></circle><circle cx="12" cy="12" r="1" fill="currentColor"></circle></svg>`,
   wrong: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`,
@@ -10462,7 +10610,7 @@ if (document.readyState === "loading") {
 
 let _practiceLaunchSeq = 0;
 
-window.launchPracticeMode = async function(testId, mode, focusQuestionId = null) {
+window.launchPracticeMode = async function(testId, mode, focusQuestionId = null, initialScope = "all") {
   const launchSeq = ++_practiceLaunchSeq;
   pendingVerifyQuestionId = focusQuestionId ? String(focusQuestionId) : null;
   recordSetHistory(testId, mode);
@@ -10515,11 +10663,27 @@ window.launchPracticeMode = async function(testId, mode, focusQuestionId = null)
       tEl.innerText = setTitle;
       tEl.title = setTitle;
     }
+    const baseMeta = `${payload.subject} • ${practiceQuestions.length} Questions`;
     if (subEl) {
-      subEl.innerText = `${payload.subject} • ${practiceQuestions.length} Questions`;
+      subEl.innerText = baseMeta;
     }
 
-    window.setPracticeMode(mode);
+    const normMode = (mode === "flashcard" || mode === "flashcards") ? "flashcards" : mode;
+    if (initialScope === "starred" || initialScope === "last_weak") {
+      if (normMode === "read") {
+        window.setPracticeMode("read", { readFilter: initialScope });
+      } else {
+        practiceFullQuestions = practiceQuestions.map((q, i) => ({
+          ...q,
+          origQNum: q.origQNum || q.qNum || (i + 1)
+        }));
+        practiceBaseMetaSub = baseMeta;
+        startReadSubsetDrill(initialScope, normMode, { fromBriefing: true });
+      }
+    } else {
+      window.setPracticeMode(normMode);
+    }
+
 
   } catch (err) {
     if (launchSeq !== _practiceLaunchSeq || document.getElementById("viewPractice")?.style.display !== "flex") return;
@@ -10584,14 +10748,16 @@ function buildPracticeSubsetBannerHtml(extraClass = "") {
   `;
 }
 
-window.startReadSubsetDrill = function(filterType, targetMode) {
+window.startReadSubsetDrill = function(filterType, targetMode, opts = {}) {
   const source = practiceFullQuestions.length ? practiceFullQuestions : (practiceQuestions || []);
   let subset = source.filter(q =>
     filterType === "starred" ? isQuestionStarred(q.id) : Boolean(getReadLastWeakStatus(q.id))
   );
 
   if (!subset.length) {
-    return showSelectionToast(filterType === "starred" ? "No starred questions to drill" : "No weak questions to drill");
+    showSelectionToast(filterType === "starred" ? "No starred questions to drill" : "No weak questions to drill");
+    if (opts.fromBriefing) window.setPracticeMode(targetMode);
+    return;
   }
 
   if (!isShuffleEnabled && filterType === "last_weak") {
@@ -10603,10 +10769,14 @@ window.startReadSubsetDrill = function(filterType, targetMode) {
   }
   subset = reindexPracticeQuestions(subset, isShuffleEnabled);
 
-
   const meta = getPracticeSubsetFilterMeta(filterType);
   practiceQuestions = subset;
-  activePracticeSubset = { filter: filterType, label: meta.label, totalCount: source.length };
+  activePracticeSubset = {
+    filter: filterType,
+    label: meta.label,
+    totalCount: source.length,
+    directLaunch: Boolean(opts.fromBriefing)
+  };
 
   const subEl = document.getElementById("practiceMetaSub");
   if (subEl) {
@@ -10614,11 +10784,12 @@ window.startReadSubsetDrill = function(filterType, targetMode) {
     subEl.innerText = `${prefix} • ${meta.label} (${subset.length} of ${source.length})`;
   }
 
-  if (history.state?.page !== "practice-subset") {
+  if (!opts.fromBriefing && history.state?.page !== "practice-subset") {
     history.pushState({ page: "practice-subset", view: "viewPractice", filter: filterType }, "", "#practice_subset");
   }
   window.setPracticeMode(targetMode, { preserveSubset: true });
 };
+
 
 window.startQuizRemainingDrill = function(targetMode = "quiz") {
   if (!practiceQuestions?.length) return;
@@ -11819,8 +11990,6 @@ function syncModeSwitcherSheetUI() {
 
   if (scopeBar) {
     if (ctx.hasSubset) {
-      const fullSetIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`;
-
       if (!scopeBar.querySelector(".mode-switcher-scope-track")) {
         scopeBar.innerHTML = `
           <div class="mode-switcher-scope-track" role="group" aria-label="Question Scope">
@@ -11831,7 +12000,7 @@ function syncModeSwitcherSheetUI() {
               <span class="scope-opt-count"></span>
             </button>
             <button type="button" id="btnScopeFull" class="btn-scope-opt" onclick="setModeSwitcherScope('full')">
-              <span class="scope-opt-icon">${fullSetIconSvg}</span>
+              <span class="scope-opt-icon">${DRILL_FILTER_SVGS.layers}</span>
               <span class="scope-opt-label">Full Set</span>
               <span class="scope-opt-count"></span>
             </button>
@@ -11850,6 +12019,8 @@ function syncModeSwitcherSheetUI() {
       const isSubsetSelected = modeSwitcherScope === "subset";
 
       if (track) {
+        track.style.setProperty("--scope-cols", "2");
+        track.style.setProperty("--scope-idx", isSubsetSelected ? "0" : "1");
         track.setAttribute("data-active", isSubsetSelected ? "subset" : "full");
         track.setAttribute("data-tone", ctx.tone || "");
       }
