@@ -36,6 +36,16 @@ import {
   MODE_ICONS
 } from "./js/icons.js";
 import { bindState, registerActions } from "./js/state.js";
+import {
+  isQuestionFlagged,
+  fetchUserQuestionFlags,
+  openQuestionFlagSheet,
+  closeQuestionFlagSheet,
+  openAuditQueueModal,
+  closeAuditQueueModal,
+  renderProfileFlaggedQueue
+} from "./js/profile-audit.js";
+
 
 
 // 🚀 CENTRALIZED TCS iON EXAM CONSOLE MOUNT ENGINE (ATOMIC & DRIFT-FREE)
@@ -132,9 +142,6 @@ let libStageSort = "default";
 let libTopicSearchQuery = "";
 let isLibTopicSearchOpen = false;
 let activeSortSheetScope = "dashboard";
-let userFlaggedQuestions = [];
-let userFlaggedQuestionIdSet = new Set();
-let activeFlagTarget = null;
 let userQuestionNotesMap = new Map();
 let userNotesRecordsMap = new Map();
 let activeNoteTarget = null;
@@ -148,8 +155,6 @@ let myNotesModalTopicFilter = "all";
 let myNotesModalTagFilter = "all";
 let myNotesModalSearchQuery = "";
 let isNotesWsSearchOpen = false;
-let auditQueueFilter = "all";
-let auditQueueSearchQuery = "";
 let pendingVerifyQuestionId = null;
 let userStarredQuestions = [];
 let userStarredQuestionIdSet = new Set();
@@ -158,11 +163,6 @@ let activeStarredTopicFilter = "all";
 const _questionHydrationCache = new Map();
 let hubSubjectFilter = "all";
 let hubSubjectSearchQuery = "";
-let customMockConfig = {
-  selectedSubjects: {},
-  poolFilter: "all",
-  orderMode: "mixed"
-};
 
 // 📌 UNIFIED ACTIVE FOCUS PIN ENGINE (SUBJECTS, SUBTOPICS & SETS)
 let pinnedState = { subjects: [], subtopics: [], sets: [] };
@@ -1106,14 +1106,39 @@ window.addEventListener("DOMContentLoaded", () => {
     currentCandidate: { get: () => currentCandidate, set: (v) => { currentCandidate = v; }, enumerable: true, configurable: true },
     catalogData: { get: () => catalogData, set: (v) => { catalogData = v; }, enumerable: true, configurable: true },
     catalogMap: { get: () => catalogMap, set: (v) => { catalogMap = v; }, enumerable: true, configurable: true },
+    catalogBySubjectMap: { get: () => catalogBySubjectMap, set: (v) => { catalogBySubjectMap = v; }, enumerable: true, configurable: true },
     userWeakQuestions: { get: () => userWeakQuestions, set: (v) => { userWeakQuestions = v; }, enumerable: true, configurable: true },
-    dailyPerf: { get: () => dailyPerf, set: (v) => { dailyPerf = v; }, enumerable: true, configurable: true }
+    userStarredQuestions: { get: () => userStarredQuestions, set: (v) => { userStarredQuestions = v; }, enumerable: true, configurable: true },
+    dailyPerf: { get: () => dailyPerf, set: (v) => { dailyPerf = v; }, enumerable: true, configurable: true },
+    _questionHydrationCache: { get: () => _questionHydrationCache, enumerable: true, configurable: true },
+    flashcardDeck: { get: () => flashcardDeck, set: (v) => { flashcardDeck = v; }, enumerable: true, configurable: true },
+    testQuestions: { get: () => testQuestions, set: (v) => { testQuestions = v; }, enumerable: true, configurable: true },
+    practiceQuestions: { get: () => practiceQuestions, set: (v) => { practiceQuestions = v; }, enumerable: true, configurable: true },
+    currentPracticeContext: { get: () => currentPracticeContext, set: (v) => { currentPracticeContext = v; }, enumerable: true, configurable: true },
+    pendingVerifyQuestionId: { get: () => pendingVerifyQuestionId, set: (v) => { pendingVerifyQuestionId = v; }, enumerable: true, configurable: true }
   });
   registerActions({
     syncAttemptHistory,
     updateHeaderBadges,
-    getSortedCatalogSubjects
+    getSortedCatalogSubjects,
+    getSetScoreMeta,
+    hydrateStarredQuestionIds,
+    mountExamSession,
+    setSprintTimerSetting: (secs) => window.setSprintTimerSetting(secs),
+    showAppNoticeModal: (...args) => window.showAppNoticeModal(...args),
+    showSelectionToast: (...args) => window.showSelectionToast(...args),
+    getLocalizedText,
+    resolveQuestionOriginMeta,
+    openBottomSheetDrawer,
+    showBottomSheetDrawer,
+    closeBottomSheetDrawer,
+    toggleModalDOM,
+    copyTextToClipboardSafe,
+    launchPracticeMode: (...args) => window.launchPracticeMode(...args),
+    switchView: (...args) => window.switchView(...args),
+    setPracticeMode: (...args) => window.setPracticeMode(...args)
   });
+
 
   setupAppEvents(); 
   initAuthSessionWatcher(); 
@@ -6624,479 +6649,29 @@ async function hydrateStarredQuestionIds(questionIds) {
   }
 }
 
-function getCustomMockPoolStats(subName, poolFilter = "all") {
-  const clean = (subName || "General Studies").trim().toLowerCase();
-  if (poolFilter === "starred") {
-    const starredItems = (userStarredQuestions || []).filter(
-      s => (s.subject || "General Studies").trim().toLowerCase() === clean
-    );
-    const distinctSets = new Set(starredItems.map(s => String(s.test_id || "")).filter(Boolean));
-    return {
-      matchingSets: [],
-      starredItems,
-      setCount: distinctSets.size,
-      totalQuestions: starredItems.length
-    };
+// ⚡ CUSTOM MOCK BUILDER (LAZY-LOADED MODULE BRIDGE)
+let _customMockModulePromise = null;
+function loadCustomMockModule() {
+  if (!_customMockModulePromise) {
+    _customMockModulePromise = import("./js/custom-mock.js");
   }
-    const allSets = catalogBySubjectMap.get(clean) || [];
-    const matchingSets = allSets.filter(s => {
-    const isAtt = getSetScoreMeta(s.test_id).isAtt;
-    if (poolFilter === "unattempted") return !isAtt;
-    if (poolFilter === "attempted") return isAtt;
-    return true;
-  });
-  const totalQuestions = matchingSets.reduce((sum, s) => sum + (s.total_questions || 10), 0);
-  return { matchingSets, setCount: matchingSets.length, totalQuestions };
+  return _customMockModulePromise;
 }
 
-window.openCustomMockModal = function() {
-  if (!catalogData.length) {
-    return showAppNoticeModal("Catalog Loading", "Please Wait", "Subject catalog is still loading. Try again in a moment.", "⏳", "Dismiss");
-  }
-
-  const subjects = getSortedCatalogSubjects();
-  Object.keys(customMockConfig.selectedSubjects).forEach(k => {
-    if (!subjects.includes(k)) delete customMockConfig.selectedSubjects[k];
-  });
-
-  let modal = document.getElementById("customMockModal");
-  if (!modal) {
-    modal = document.createElement("div");
-    modal.id = "customMockModal";
-    modal.className = "tcs-modal-overlay";
-    modal.style.zIndex = "3250";
-    modal.onclick = (e) => { if (e.target === modal) closeCustomMockModal(); };
-    document.body.appendChild(modal);
-  }
-
-  modal.style.setProperty("display", "flex", "important");
-  modal.style.pointerEvents = "auto";
-  renderCustomMockModalBody();
+window.openCustomMockModal = async function() {
+  const mod = await loadCustomMockModule();
+  mod.openCustomMockModal();
 };
 
-window.closeCustomMockModal = function() {
+function closeCustomMockModal() {
   const modal = document.getElementById("customMockModal");
   if (modal) {
     modal.style.setProperty("display", "none", "important");
     modal.style.pointerEvents = "none";
   }
-};
-
-window.setCustomMockPoolFilter = function(poolKey) {
-  customMockConfig.poolFilter = poolKey || "all";
-  renderCustomMockModalBody();
-};
-
-window.setCustomMockOrderMode = function(orderKey) {
-  customMockConfig.orderMode = orderKey || "mixed";
-  renderCustomMockModalBody();
-};
-
-window.toggleCustomMockSubject = function(subName) {
-  if (customMockConfig.selectedSubjects[subName]) {
-    delete customMockConfig.selectedSubjects[subName];
-  } else {
-    const activeCount = Object.keys(customMockConfig.selectedSubjects).length;
-    if (activeCount >= 6) {
-      return showSelectionToast("⚠️ Maximum 6 subjects allowed per mock");
-    }
-    customMockConfig.selectedSubjects[subName] = 25;
-  }
-  renderCustomMockModalBody();
-};
-
-window.updateCustomMockSubjectCount = function(subName, countVal) {
-  const num = parseInt(countVal, 10) || 25;
-  customMockConfig.selectedSubjects[subName] = num;
-  renderCustomMockModalBody();
-};
-
-function renderCustomMockModalBody() {
-  const modal = document.getElementById("customMockModal");
-  if (!modal || modal.style.display === "none") return;
-
-  const subjects = getSortedCatalogSubjects();
-
-  let selectedSubCount = 0;
-  let totalTargetQs = 0;
-
-  const rowsHtml = subjects.map(subName => {
-    const safeSub = subName.replace(/'/g, "\\'");
-    const poolStats = getCustomMockPoolStats(subName, customMockConfig.poolFilter);
-    const isSelected = Boolean(customMockConfig.selectedSubjects[subName]);
-    const chosenCount = customMockConfig.selectedSubjects[subName] || 25;
-    const effectiveQs = Math.min(chosenCount, poolStats.totalQuestions);
-
-    if (isSelected && effectiveQs > 0) {
-      selectedSubCount++;
-      totalTargetQs += effectiveQs;
-    }
-
-    const countOptions = [10, 15, 20, 25, 30, 40, 50].map(val =>
-      `<option value="${val}" ${chosenCount === val ? "selected" : ""}>${val} Qs</option>`
-    ).join("");
-
-    return `
-      <div class="custom-mock-sub-row ${isSelected ? "is-selected" : ""}">
-        <div class="custom-mock-sub-left" onclick="toggleCustomMockSubject('${safeSub}')">
-          <span class="custom-mock-check">${isSelected ? "✓" : ""}</span>
-          <div class="custom-mock-sub-info">
-            <span class="custom-mock-sub-title">${subName}</span>
-            <span class="custom-mock-sub-meta">${customMockConfig.poolFilter === "starred" ? `${poolStats.totalQuestions} Starred Qs available` : `${poolStats.setCount} Sets • ${poolStats.totalQuestions} Qs available`}</span>
-          </div>
-        </div>
-        <select class="custom-mock-q-select" ${!isSelected || poolStats.totalQuestions === 0 ? "disabled" : ""} onchange="updateCustomMockSubjectCount('${safeSub}', this.value)">
-          ${countOptions}
-        </select>
-      </div>
-    `;
-  }).join("");
-
-  const durationMins = Math.max(5, Math.ceil(totalTargetQs * 0.6));
-  const minRequiredQs = customMockConfig.poolFilter === "starred" ? 4 : 5;
-  const canLaunch = selectedSubCount >= 1 && totalTargetQs >= minRequiredQs;
-
-  let sheet = modal.querySelector(".custom-mock-sheet");
-  if (!sheet) {
-    modal.innerHTML = `<div class="custom-mock-sheet"></div>`;
-    sheet = modal.querySelector(".custom-mock-sheet");
-  }
-
-  const prevScrollTop = sheet.querySelector(".custom-mock-subjects-list")?.scrollTop || 0;
-  const mockLayersSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>`;
-  const subLabel = selectedSubCount === 1 ? "Subject" : "Subjects";
-  const footerHint = selectedSubCount === 0
-    ? "Select 1+ subject"
-    : (selectedSubCount === 1 ? "All-topics sectional mix" : "Multi-subject full paper");
-
-  sheet.innerHTML = `
-    <div class="bottom-sheet-drag-handle hide-on-desktop" onclick="closeCustomMockModal()"></div>
-    <div class="custom-mock-header">
-      <div class="bottom-sheet-title-group">
-        <span class="bottom-sheet-badge">SECTIONAL & FULL-PAPER SIMULATOR</span>
-        <h4 class="bottom-sheet-title" style="display:flex; align-items:center; gap:7px;">${mockLayersSvg}<span>Custom Mock Builder</span></h4>
-      </div>
-      <button type="button" class="btn-close-sheet" onclick="closeCustomMockModal()">✕</button>
-    </div>
-    <div class="custom-mock-controls">
-      <div class="custom-mock-control-row">
-        <span class="custom-mock-control-label">Question Pool:</span>
-        <div class="audit-filter-chips">
-          <button type="button" class="yt-chip ${customMockConfig.poolFilter === "all" ? "active" : ""}" onclick="setCustomMockPoolFilter('all')">All Sets</button>
-          <button type="button" class="yt-chip ${customMockConfig.poolFilter === "unattempted" ? "active" : ""}" onclick="setCustomMockPoolFilter('unattempted')">⚡ Unattempted</button>
-          <button type="button" class="yt-chip ${customMockConfig.poolFilter === "attempted" ? "active" : ""}" onclick="setCustomMockPoolFilter('attempted')">🔄 Attempted</button>
-          <button type="button" class="yt-chip ${customMockConfig.poolFilter === "starred" ? "active" : ""}" onclick="setCustomMockPoolFilter('starred')">⭐ Starred Only</button>
-        </div>
-      </div>
-      <div class="custom-mock-control-row">
-        <span class="custom-mock-control-label">Paper Order:</span>
-        <div class="audit-filter-chips">
-          <button type="button" class="yt-chip ${customMockConfig.orderMode === "mixed" ? "active" : ""}" onclick="setCustomMockOrderMode('mixed')">🔀 Mixed Shuffle</button>
-          <button type="button" class="yt-chip ${customMockConfig.orderMode === "sections" ? "active" : ""}" onclick="setCustomMockOrderMode('sections')">📑 Subject Sections</button>
-        </div>
-      </div>
-    </div>
-    <div class="custom-mock-subjects-list">${rowsHtml}</div>
-    <div class="custom-mock-footer">
-      <div class="custom-mock-summary-stack">
-        <span class="custom-mock-total-val">${selectedSubCount} ${subLabel} • ${totalTargetQs} Qs</span>
-        <span class="custom-mock-total-sub">⏱️ ${durationMins}m Duration • ${footerHint}</span>
-      </div>
-      <button type="button" class="btn-primary" id="btnLaunchCustomMock" ${!canLaunch ? "disabled style='opacity:0.5; cursor:not-allowed;'" : ""} onclick="launchCustomMultiSubjectMock()">
-        Launch Mock ➔
-      </button>
-    </div>
-  `;
-
-  const updatedListEl = sheet.querySelector(".custom-mock-subjects-list");
-  if (updatedListEl && prevScrollTop > 0) {
-    updatedListEl.scrollTop = prevScrollTop;
-  }
 }
+window.closeCustomMockModal = closeCustomMockModal;
 
-// 🔀 TOPIC-BALANCED ROUND-ROBIN PICKER (ENSURES WIDE TOPIC COVERAGE)
-function pickBalancedByTopic(items, limit, getTopicFn) {
-  if (!Array.isArray(items) || items.length <= limit) return shuffleArray(items || []);
-  const buckets = new Map();
-  items.forEach(item => {
-    const key = String(getTopicFn(item) || "General").trim().toLowerCase();
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push(item);
-  });
-  const topicQueues = shuffleArray(Array.from(buckets.values()).map(arr => shuffleArray(arr)));
-  const picked = [];
-  let round = 0;
-  while (picked.length < limit) {
-    let addedInRound = false;
-    for (let i = 0; i < topicQueues.length && picked.length < limit; i++) {
-      if (round < topicQueues[i].length) {
-        picked.push(topicQueues[i][round]);
-        addedInRound = true;
-      }
-    }
-    if (!addedInRound) break;
-    round++;
-  }
-  return shuffleArray(picked);
-}
-
-window.launchCustomMultiSubjectMock = async function() {
-  const launchBtn = document.getElementById("btnLaunchCustomMock");
-  if (launchBtn) {
-    launchBtn.innerText = "Compiling Paper...";
-    launchBtn.disabled = true;
-  }
-
-  try {
-    const subjects = getSortedCatalogSubjects();
-
-    let compiledQuestions = [];
-    const sectionsMeta = [];
-    const seenQIds = new Set();
-
-    if (customMockConfig.poolFilter === "starred") {
-      const starredPlan = [];
-      const allPickedMeta = [];
-      subjects.forEach(subName => {
-        if (!customMockConfig.selectedSubjects[subName]) return;
-        const targetCount = customMockConfig.selectedSubjects[subName] || 25;
-        const poolStats = getCustomMockPoolStats(subName, "starred");
-        if (!poolStats.starredItems?.length) return;
-        const picked = pickBalancedByTopic(poolStats.starredItems, targetCount, m => m.topic);
-        starredPlan.push({ subName, picked });
-        allPickedMeta.push(...picked);
-      });
-
-      if (starredPlan.length < 1) {
-        throw new Error("Please select at least 1 subject with starred questions.");
-      }
-
-      await hydrateStarredQuestionIds(allPickedMeta.map(m => m.question_id));
-
-      starredPlan.forEach(({ subName, picked }) => {
-        const subQuestions = [];
-        picked.forEach((meta, i) => {
-          const qIdStr = String(meta.question_id);
-          if (seenQIds.has(qIdStr)) return;
-          const qData = _questionHydrationCache.get(qIdStr);
-          if (!qData) return;
-          seenQIds.add(qIdStr);
-          const opts = parseQuestionOptions(qData.options);
-          subQuestions.push({
-            qNum: i + 1,
-            id: String(qData.id),
-            subject: subName,
-            topic: meta.topic || "",
-            testId: meta.test_id || "",
-            testTitle: meta.test_title || "",
-            content: qData.content,
-            options: opts,
-            correctAnswer: getNormalizedCorrectAnswerId(qData.correct_answer, opts),
-            explanation: qData.explanation
-          });
-        });
-
-        if (subQuestions.length > 0) {
-          sectionsMeta.push({
-            name: subName,
-            startIndex: compiledQuestions.length,
-            count: subQuestions.length
-          });
-          compiledQuestions = compiledQuestions.concat(subQuestions);
-        }
-      });
-
-      if (compiledQuestions.length < 4) {
-        throw new Error("Not enough valid starred questions found for this selection.");
-      }
-    } else {
-      const activeSelectedCount = subjects.filter(s => Boolean(customMockConfig.selectedSubjects[s])).length;
-      const isSingleSubject = activeSelectedCount === 1;
-      const maxSetsPerSubject = isSingleSubject ? 12 : Math.max(4, Math.floor(24 / Math.max(1, activeSelectedCount)));
-      const plan = [];
-      const pickedTestMetaMap = new Map();
-
-      subjects.forEach(subName => {
-        if (!customMockConfig.selectedSubjects[subName]) return;
-        const targetCount = customMockConfig.selectedSubjects[subName] || 25;
-        const poolStats = getCustomMockPoolStats(subName, customMockConfig.poolFilter);
-        if (!poolStats.matchingSets.length) return;
-
-        // Round-robin across topics so single-subject & multi-subject mocks cover diverse chapters
-        const topicBuckets = new Map();
-        poolStats.matchingSets.forEach(s => {
-          const tKey = (s.topic || "Core Practice").trim().toLowerCase();
-          if (!topicBuckets.has(tKey)) topicBuckets.set(tKey, []);
-          topicBuckets.get(tKey).push(s);
-        });
-        const topicQueues = shuffleArray(Array.from(topicBuckets.values()).map(arr => shuffleArray(arr)));
-
-        const chosenSets = [];
-        let accumulated = 0;
-        const desiredAccum = isSingleSubject
-          ? Math.max(targetCount * 2, targetCount + 25)
-          : targetCount + 15;
-        let round = 0;
-
-        while (chosenSets.length < maxSetsPerSubject && chosenSets.length < poolStats.matchingSets.length) {
-          let addedInRound = false;
-          for (let i = 0; i < topicQueues.length && chosenSets.length < maxSetsPerSubject; i++) {
-            if (round < topicQueues[i].length) {
-              const s = topicQueues[i][round];
-              chosenSets.push(s);
-              pickedTestMetaMap.set(String(s.test_id), s);
-              accumulated += (s.total_questions || 10);
-              addedInRound = true;
-              // Round 0 mein har topic se kam se kam 1 set lene ki koshish karein (within cap)
-              if (round > 0 && accumulated >= desiredAccum) break;
-            }
-          }
-          if (!addedInRound || (round > 0 && accumulated >= desiredAccum)) break;
-          if (round === 0 && accumulated >= desiredAccum && chosenSets.length >= Math.min(topicQueues.length, maxSetsPerSubject)) break;
-          round++;
-        }
-
-        plan.push({ subName, targetCount, chosenSets });
-      });
-
-      if (plan.length < 1) {
-        throw new Error("Please select at least 1 subject with available questions.");
-      }
-
-      const allTestIds = Array.from(pickedTestMetaMap.keys());
-      const { data: sectionsData, error: secErr } = await supabaseClient
-        .from("test_sections")
-        .select("id, test_id")
-        .in("test_id", allTestIds);
-      if (secErr || !sectionsData?.length) {
-        throw new Error("Could not load test sections for selected subjects.");
-      }
-
-      const sectionToTestId = new Map();
-      const seenTestIds = new Set();
-      sectionsData.forEach(sec => {
-        const tid = String(sec.test_id);
-        if (!seenTestIds.has(tid)) {
-          seenTestIds.add(tid);
-          sectionToTestId.set(String(sec.id), tid);
-        }
-      });
-
-      const sectionIds = Array.from(sectionToTestId.keys());
-      const qRows = [];
-      let from = 0;
-      const step = 1000;
-      while (true) {
-        const { data: chunk, error: qErr } = await supabaseClient
-          .from("test_section_questions")
-          .select(`section_id, question_number, questions (id, content, options, correct_answer, explanation)`)
-          .in("section_id", sectionIds)
-          .order("section_id", { ascending: true })
-          .order("question_number", { ascending: true })
-          .range(from, from + step - 1);
-        if (qErr) {
-          throw new Error("Could not load questions from selected sets.");
-        }
-        if (!chunk || chunk.length === 0) break;
-        qRows.push(...chunk);
-        if (chunk.length < step) break;
-        from += step;
-      }
-      if (!qRows.length) {
-        throw new Error("Could not load questions from selected sets.");
-      }
-
-
-      const questionsByTestId = new Map();
-      qRows.forEach(row => {
-        const tid = sectionToTestId.get(String(row.section_id));
-        if (!tid) return;
-        const q = Array.isArray(row.questions) ? row.questions[0] : row.questions;
-        if (!q) return;
-        if (!questionsByTestId.has(tid)) questionsByTestId.set(tid, []);
-        questionsByTestId.get(tid).push({ qNumRaw: row.question_number, q });
-      });
-
-      plan.forEach(({ subName, targetCount, chosenSets }) => {
-        const subPool = [];
-        chosenSets.forEach(catSet => {
-          const tid = String(catSet.test_id);
-          const rows = questionsByTestId.get(tid) || [];
-          rows.forEach(({ qNumRaw, q }) => {
-            const qIdStr = String(q.id);
-            if (seenQIds.has(qIdStr)) return;
-            seenQIds.add(qIdStr);
-            const opts = parseQuestionOptions(q.options);
-            subPool.push({
-              qNum: qNumRaw,
-              id: q.id,
-              subject: subName,
-              topic: (catSet.topic || "").trim(),
-              testId: tid,
-              testTitle: catSet.test_title || "",
-              content: q.content,
-              options: opts,
-              correctAnswer: getNormalizedCorrectAnswerId(q.correct_answer, opts),
-              explanation: q.explanation
-            });
-          });
-        });
-
-        const pickedForSubject = pickBalancedByTopic(subPool, targetCount, q => q.topic);
-        if (pickedForSubject.length > 0) {
-          sectionsMeta.push({
-            name: subName,
-            startIndex: compiledQuestions.length,
-            count: pickedForSubject.length
-          });
-          compiledQuestions = compiledQuestions.concat(pickedForSubject);
-        }
-      });
-
-      if (compiledQuestions.length < 5) {
-        throw new Error("Not enough unique questions found for this selection.");
-      }
-    }
-
-    const isMultiSubject = sectionsMeta.length > 1;
-    const isSectionsOrder = isMultiSubject && customMockConfig.orderMode === "sections";
-    if (!isSectionsOrder) {
-      compiledQuestions = shuffleArray(compiledQuestions);
-    }
-    compiledQuestions.forEach((q, idx) => { q.qNum = idx + 1; });
-
-    const totalQs = compiledQuestions.length;
-    const durationMins = Math.max(5, Math.ceil(totalQs * 0.6));
-    const subSummary = sectionsMeta.map(s => s.name).join(" • ");
-    const mockTitle = isMultiSubject
-      ? (customMockConfig.poolFilter === "starred"
-          ? `Starred Mock (${sectionsMeta.length} Subjects)`
-          : `Custom Mock (${sectionsMeta.length} Subjects)`)
-      : (customMockConfig.poolFilter === "starred"
-          ? `${sectionsMeta[0].name} Starred Mock`
-          : `${sectionsMeta[0].name} Mixed Mock`);
-    const defaultSectionLabel = isMultiSubject
-      ? (isSectionsOrder ? sectionsMeta[0].name : "Mixed Multi-Subject")
-      : `${sectionsMeta[0].name} (All Topics)`;
-
-    closeCustomMockModal();
-    setSprintTimerSetting(0);
-    mountExamSession({
-      id: -6,
-      title: mockTitle,
-      subject: subSummary,
-      sections: isSectionsOrder ? sectionsMeta : null,
-      total_duration_minutes: durationMins
-    }, compiledQuestions, defaultSectionLabel);
-  } catch (err) {
-    showAppNoticeModal("Custom Mock Error", "Could Not Build Paper", err.message, "⚠️", "Dismiss");
-  } finally {
-    if (launchBtn) {
-      launchBtn.innerText = "Launch Mock ➔";
-      launchBtn.disabled = false;
-    }
-  }
-};
 
 function renderSubjectHubGrid(preserveSearchFocus = false) {
   libraryHubDirty = false;
@@ -11173,16 +10748,6 @@ function executeExamLaunchFromPractice() {
   }
 }
 
-// ==========================================================================
-// 🚩 BACKEND QUESTION FLAGGING & PROFILE AUDIT QUEUE ENGINE
-// ==========================================================================
-const FLAG_REASONS = [
-  "Wrong Answer Key",
-  "Statement / Typo Error",
-  "Missing / Broken Options",
-  "Delete / Duplicate"
-];
-
 function isQuestionStarred(qId) {
   if (!qId) return false;
   return userStarredQuestionIdSet.has(String(qId));
@@ -13210,184 +12775,6 @@ window.setStarredVaultTopicFilter = function(topicName) {
   renderTopicSets();
 };
 
-function isQuestionFlagged(qId) {
-  if (!qId) return false;
-  return userFlaggedQuestionIdSet.has(String(qId));
-}
-
-function syncFlagButtonsVisual(qId, flagged) {
-  document.querySelectorAll(`.btn-flag-q[data-flag-qid="${qId}"]`).forEach(btn => {
-    btn.classList.toggle("flagged", flagged);
-    btn.title = flagged ? "Flagged (Tap to Edit or Remove)" : "Flag Question for Backend Fix";
-  });
-}
-
-async function fetchUserQuestionFlags() {
-  if (!currentCandidate?.roll_number) return [];
-  const roll = currentCandidate.roll_number;
-  userFlaggedQuestions = appStorage.getJSON("cache_question_flags_" + roll, userFlaggedQuestions);
-  userFlaggedQuestionIdSet = new Set((userFlaggedQuestions || []).map(f => String(f.question_id)));
-  renderProfileFlaggedQueue();
-
-  try {
-    const { data, error } = await supabaseClient
-      .from("question_flags")
-      .select("*")
-      .eq("student_roll", roll)
-      .order("created_at", { ascending: false });
-    if (!error && Array.isArray(data)) {
-      userFlaggedQuestions = data;
-      userFlaggedQuestionIdSet = new Set(data.map(f => String(f.question_id)));
-      appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
-      renderProfileFlaggedQueue();
-    }
-  } catch (err) {
-    console.warn("Question flags sync skipped:", err.message);
-  }
-  return userFlaggedQuestions;
-}
-
-window.openQuestionFlagSheet = function(mode, idx) {
-  let q = null;
-  if (mode === "flashcards") q = flashcardDeck[idx];
-  else if (mode === "review") q = testQuestions[idx];
-  else q = practiceQuestions[idx];
-
-  if (!q || !q.id) return;
-
-  const existing = (userFlaggedQuestions || []).find(f => String(f.question_id) === String(q.id));
-  const rawText = getLocalizedText(q.content).replace(/\s+/g, " ").trim();
-  const snippet = rawText.length > 115 ? rawText.substring(0, 112) + "..." : rawText;
-
-  const meta = resolveQuestionOriginMeta(q, idx);
-  const resolvedSubject = meta.subject;
-  const resolvedTopic = meta.topic;
-  const resolvedTestId = meta.test_id;
-  const resolvedTestTitle = meta.test_title;
-
-  activeFlagTarget = {
-    question_id: String(q.id),
-    subject: resolvedSubject,
-    topic: resolvedTopic,
-    test_id: resolvedTestId,
-    test_title: resolvedTestTitle,
-    question_number: meta.question_number,
-    question_preview: snippet,
-    reason: existing?.reason || FLAG_REASONS[0],
-    note: existing?.note || "",
-    isExisting: Boolean(existing)
-  };
-
-  const { overlay, sheet } = openBottomSheetDrawer("questionFlagBottomSheetOverlay", "questionFlagBottomSheet", closeQuestionFlagSheet);
-
-  sheet.innerHTML = `
-    <div class="bottom-sheet-drag-handle" onclick="closeQuestionFlagSheet()"></div>
-    <div class="bottom-sheet-header">
-      <div class="bottom-sheet-title-group">
-        <span class="bottom-sheet-badge" style="color:var(--danger-dark);">BACKEND AUDIT GPS</span>
-        <h4 class="bottom-sheet-title">${existing ? "Edit or Remove Flag" : "Flag Question for Fix"}</h4>
-      </div>
-      <button type="button" class="btn-close-sheet" onclick="closeQuestionFlagSheet()">✕</button>
-    </div>
-    <div class="flag-sheet-body">
-      <div class="flag-gps-preview" title="${escapeHtmlText(resolvedSubject)} › ${escapeHtmlText(resolvedTopic)} › ${escapeHtmlText(resolvedTestTitle)} (Q.${activeFlagTarget.question_number})">
-        📍 ${escapeHtmlText(resolvedSubject)} › ${escapeHtmlText(resolvedTopic)} › ${escapeHtmlText(resolvedTestTitle)} • Q.${activeFlagTarget.question_number}
-      </div>
-      <div class="flag-reasons-grid">
-        ${FLAG_REASONS.map(r => `
-          <button type="button" class="flag-reason-chip ${activeFlagTarget.reason === r ? "selected" : ""}" onclick="selectFlagReasonChip(this, '${r.replace(/'/g, "\\'")}')">
-            <span>🚩</span><span>${r}</span>
-          </button>
-        `).join("")}
-      </div>
-      <input type="text" id="inputFlagCustomNote" class="flag-note-input" placeholder="Optional note (e.g. Correct ans is B, or DROP)..." value="${escapeHtmlText(activeFlagTarget.note || "")}" onkeydown="if(event.key==='Enter'){event.preventDefault();submitQuestionFlag();}" />
-      <div class="flag-sheet-actions">
-        ${existing ? `<button type="button" class="btn-flag-remove" onclick="removeQuestionFlag('${String(q.id)}')">Remove Flag</button>` : ""}
-        <button type="button" class="btn-flag-save" onclick="submitQuestionFlag()">${existing ? "Update Flag" : "Save Flag to Profile"}</button>
-      </div>
-    </div>
-  `;
-
-  showBottomSheetDrawer(overlay, sheet);
-};
-
-window.selectFlagReasonChip = function(btnEl, reasonText) {
-  if (!activeFlagTarget) return;
-  activeFlagTarget.reason = reasonText;
-  document.querySelectorAll("#questionFlagBottomSheet .flag-reason-chip").forEach(c => c.classList.remove("selected"));
-  if (btnEl) btnEl.classList.add("selected");
-};
-
-window.closeQuestionFlagSheet = function() {
-  closeBottomSheetDrawer("questionFlagBottomSheetOverlay", "questionFlagBottomSheet");
-  activeFlagTarget = null;
-};
-
-window.submitQuestionFlag = async function() {
-  if (!activeFlagTarget || !currentCandidate?.roll_number) return;
-  const roll = currentCandidate.roll_number;
-  const noteVal = (document.getElementById("inputFlagCustomNote")?.value || "").trim();
-
-  const record = {
-    student_roll: roll,
-    question_id: activeFlagTarget.question_id,
-    subject: activeFlagTarget.subject,
-    topic: activeFlagTarget.topic,
-    test_id: activeFlagTarget.test_id,
-    test_title: activeFlagTarget.test_title,
-    question_number: activeFlagTarget.question_number,
-    question_preview: activeFlagTarget.question_preview,
-    reason: activeFlagTarget.reason,
-    note: noteVal,
-    created_at: new Date().toISOString()
-  };
-
-  userFlaggedQuestions = [
-    record,
-    ...(userFlaggedQuestions || []).filter(f => String(f.question_id) !== String(record.question_id))
-  ];
-  userFlaggedQuestionIdSet.add(String(record.question_id));
-  appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
-  syncFlagButtonsVisual(record.question_id, true);
-  renderProfileFlaggedQueue();
-  closeQuestionFlagSheet();
-  showSelectionToast("🚩 Flagged & saved to Profile Audit Queue");
-
-  try {
-    const { error } = await supabaseClient
-      .from("question_flags")
-      .upsert(record, { onConflict: "student_roll,question_id" });
-    if (error) throw error;
-  } catch (err) {
-    console.error("Flag cloud sync failed:", err);
-    showSelectionToast("Saved locally (Cloud sync pending)");
-  }
-};
-
-window.removeQuestionFlag = async function(questionId) {
-  if (!currentCandidate?.roll_number || !questionId) return;
-  const roll = currentCandidate.roll_number;
-  const qIdStr = String(questionId);
-
-  closeQuestionFlagSheet();
-  userFlaggedQuestions = (userFlaggedQuestions || []).filter(f => String(f.question_id) !== qIdStr);
-  userFlaggedQuestionIdSet.delete(qIdStr);
-  appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
-  syncFlagButtonsVisual(qIdStr, false);
-  renderProfileFlaggedQueue();
-  showSelectionToast("✓ Flag removed");
-
-  try {
-    await supabaseClient
-      .from("question_flags")
-      .delete()
-      .eq("student_roll", roll)
-      .eq("question_id", qIdStr);
-  } catch (err) {
-    console.error("Flag delete failed:", err);
-  }
-};
-
 function copyTextToClipboardSafe(text, successMsg) {
   const str = String(text || "");
   if (!str) return;
@@ -13410,226 +12797,6 @@ function copyTextToClipboardSafe(text, successMsg) {
   } else {
     fallbackCopy();
   }
-}
-
-window.copyFlaggedGpsText = function(questionId) {
-  const item = (userFlaggedQuestions || []).find(f => String(f.question_id) === String(questionId));
-  if (!item) return;
-  const cleanSearchText = String(item.question_preview || "").replace(/\.\.\.$/, "").trim();
-  copyTextToClipboardSafe(cleanSearchText, "📋 Question text copied");
-};
-
-window.copyAllFlaggedQueue = function() {
-  if (!userFlaggedQuestions?.length) return;
-  const lines = userFlaggedQuestions.map((item, i) =>
-    `${i + 1}. ${item.subject} > ${item.topic} > ${item.test_title} (Q.${item.question_number}) | ${item.reason}${item.note ? " (" + item.note + ")" : ""} | ${item.question_preview}`
-  ).join("\n");
-  copyTextToClipboardSafe(lines, `📋 Copied all ${userFlaggedQuestions.length} flagged items`);
-};
-
-
-window.verifyFlaggedQuestion = async function(questionId) {
-  const item = (userFlaggedQuestions || []).find(f => String(f.question_id) === String(questionId));
-  if (!item) return;
-
-  closeAuditQueueModal();
-  const numericTestId = Number(item.test_id);
-
-  if (numericTestId > 0) {
-    return launchPracticeMode(numericTestId, "read", item.question_id);
-  }
-
-  switchView("viewPractice", true);
-  const tEl = document.getElementById("practiceSetTitle");
-  const subEl = document.getElementById("practiceMetaSub");
-  const container = document.getElementById("practiceContainer");
-  if (tEl) tEl.innerText = item.test_title || "Flag Verification";
-  if (subEl) subEl.innerText = `${item.subject || "General"} • Live Database Check`;
-  if (container) container.innerHTML = `<div style="text-align:center; padding:48px 16px; color:var(--text-muted); font-size:13px; font-weight:700;">Fetching live question from Supabase...</div>`;
-
-  try {
-    const { data: row, error } = await supabaseClient
-      .from("questions")
-      .select("id, content, options, correct_answer, explanation")
-      .eq("id", item.question_id)
-      .maybeSingle();
-    if (error || !row) throw new Error("Question not found in master bank.");
-
-    const opts = parseQuestionOptions(row.options);
-    currentPracticeContext = { type: "verify_flag", question_id: String(row.id) };
-    practiceQuestions = [{
-      qNum: Number(item.question_number) || 1,
-      id: String(row.id),
-      subject: item.subject || "General Studies",
-      topic: item.topic || "",
-      testId: item.test_id || "",
-      testTitle: item.test_title || "",
-      content: row.content,
-      options: opts,
-      correctAnswer: getNormalizedCorrectAnswerId(row.correct_answer, opts),
-      explanation: row.explanation
-    }];
-    pendingVerifyQuestionId = String(row.id);
-    window.setPracticeMode("read");
-  } catch (err) {
-    if (container) container.innerHTML = `<div style="text-align:center; padding:48px 16px; color:var(--danger-dark); font-size:13px; font-weight:700;">⚠️ ${escapeHtmlText(err.message)}</div>`;
-  }
-};
-
-window.setAuditQueueFilter = function(reasonKey) {
-  auditQueueFilter = reasonKey || "all";
-  renderAuditQueueModalBody();
-};
-
-window.filterAuditQueueSearch = function(queryVal) {
-  auditQueueSearchQuery = String(queryVal || "");
-  renderAuditQueueModalBody();
-};
-
-window.openAuditQueueModal = function() {
-  auditQueueFilter = "all";
-  auditQueueSearchQuery = "";
-
-  let modal = document.getElementById("auditQueueModal");
-  if (!modal) {
-    modal = document.createElement("div");
-    modal.id = "auditQueueModal";
-    modal.className = "tcs-modal-overlay";
-    modal.style.zIndex = "3250";
-    modal.onclick = (e) => { if (e.target === modal) closeAuditQueueModal(); };
-    document.body.appendChild(modal);
-  }
-
-  modal.style.setProperty("display", "flex", "important");
-  modal.style.pointerEvents = "auto";
-  renderAuditQueueModalBody();
-};
-
-window.closeAuditQueueModal = () => toggleModalDOM("auditQueueModal", false);
-
-function renderAuditQueueModalBody() {
-  const modal = document.getElementById("auditQueueModal");
-  if (!modal || modal.style.display === "none") return;
-
-  const allList = userFlaggedQuestions || [];
-  const q = auditQueueSearchQuery.trim().toLowerCase();
-  const filtered = allList.filter(item => {
-    const matchesReason = auditQueueFilter === "all" || item.reason === auditQueueFilter;
-    const hay = `${item.subject} ${item.topic} ${item.test_title} ${item.question_preview} ${item.note || ""}`.toLowerCase();
-    return matchesReason && (!q || hay.includes(q));
-  });
-
-  const reasonChipsHtml = FLAG_REASONS.map(r => {
-    const cnt = allList.filter(item => item.reason === r).length;
-    if (cnt === 0) return "";
-    const shortName = r.split("/")[0].trim();
-    return `<button type="button" class="yt-chip ${auditQueueFilter === r ? "active" : ""}" onclick="setAuditQueueFilter('${r.replace(/'/g, "\\'")}')">${shortName} (${cnt})</button>`;
-  }).join("");
-
-  const listHtml = filtered.length === 0
-    ? `<div style="text-align:center; padding:32px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600;">${allList.length === 0 ? "✓ Zero pending flags. All questions clean!" : "No flagged questions match this filter."}</div>`
-    : filtered.map(item => `
-        <div class="audit-flag-item">
-          <div class="audit-flag-top">
-            <span class="audit-reason-tag">🚩 ${escapeHtmlText(item.reason)}</span>
-            <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted); font-weight:700;">ID: ${escapeHtmlText(item.question_id)}</span>
-          </div>
-          <div class="audit-gps-path">${escapeHtmlText(item.subject)} › ${escapeHtmlText(item.topic)} › ${escapeHtmlText(item.test_title)} • Q.${item.question_number}</div>
-          <div class="audit-q-snippet">${escapeHtmlText(item.question_preview)}</div>
-          ${item.note ? `<div class="audit-user-note">Note: ${escapeHtmlText(item.note)}</div>` : ""}
-          <div class="audit-item-actions">
-            <button type="button" class="btn-audit-verify" onclick="verifyFlaggedQuestion('${item.question_id}')">↗ Verify</button>
-            <button type="button" class="btn-audit-copy" onclick="copyFlaggedGpsText('${item.question_id}')">📋 Copy</button>
-            <button type="button" class="btn-audit-resolve" onclick="removeQuestionFlag('${item.question_id}')">✓ Resolved</button>
-          </div>
-        </div>
-      `).join("");
-
-  let sheet = modal.querySelector(".audit-queue-sheet");
-  if (!sheet) {
-    modal.innerHTML = `<div class="audit-queue-sheet"></div>`;
-    sheet = modal.querySelector(".audit-queue-sheet");
-  }
-
-  const existingInput = document.getElementById("inputAuditQueueSearch");
-  const hadFocus = document.activeElement === existingInput;
-  const cursorPos = existingInput ? existingInput.selectionStart : 0;
-
-  sheet.innerHTML = `
-    <div class="bottom-sheet-drag-handle hide-on-desktop" onclick="closeAuditQueueModal()"></div>
-    <div class="audit-queue-header">
-      <div class="audit-title-group">
-        <h4 class="audit-card-title">🚩 Backend Audit Queue</h4>
-        <span class="audit-count-pill ${allList.length === 0 ? "is-zero" : ""}">${allList.length} OPEN</span>
-      </div>
-      <div style="display:flex; align-items:center; gap:8px;">
-        ${allList.length > 0 ? `<button type="button" class="btn-copy-all-flags" onclick="copyAllFlaggedQueue()">Copy All</button>` : ""}
-        <button type="button" class="btn-close-sheet" onclick="closeAuditQueueModal()">✕</button>
-      </div>
-    </div>
-    ${allList.length > 0 ? `
-      <div class="audit-queue-controls">
-        <input type="text" id="inputAuditQueueSearch" class="audit-search-input" placeholder="Search subject, topic, set or question..." value="${escapeHtmlText(auditQueueSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterAuditQueueSearch(this.value)" />
-        <div class="audit-filter-chips">
-          <button type="button" class="yt-chip ${auditQueueFilter === "all" ? "active" : ""}" onclick="setAuditQueueFilter('all')">All (${allList.length})</button>
-          ${reasonChipsHtml}
-        </div>
-      </div>
-    ` : ""}
-    <div class="audit-flags-list">${listHtml}</div>
-  `;
-
-  if (hadFocus) {
-    const newInp = document.getElementById("inputAuditQueueSearch");
-    if (newInp) {
-      newInp.focus();
-      newInp.setSelectionRange(cursorPos, cursorPos);
-    }
-  }
-}
-
-function renderProfileFlaggedQueue() {
-  const viewport = document.querySelector("#viewProfile .profile-page-viewport");
-  if (!viewport) return;
-
-  let auditCard = document.getElementById("profileFlaggedAuditCard");
-  if (!auditCard) {
-    auditCard = document.createElement("div");
-    auditCard.id = "profileFlaggedAuditCard";
-    auditCard.className = "profile-audit-card";
-    auditCard.onclick = () => openAuditQueueModal();
-    viewport.appendChild(auditCard);
-  }
-
-  const list = userFlaggedQuestions || [];
-  const count = list.length;
-
-  const topReasons = FLAG_REASONS
-    .map(r => ({ label: r.split("/")[0].trim(), cnt: list.filter(item => item.reason === r).length }))
-    .filter(x => x.cnt > 0)
-    .map(x => `${x.label} (${x.cnt})`)
-    .join(" • ");
-
-  const subText = count === 0
-    ? "Zero pending flags • Tap 🚩 on any question to report"
-    : (topReasons || `${count} flagged items awaiting verification`);
-
-  auditCard.innerHTML = `
-    <div class="audit-launcher-row">
-      <div class="audit-launcher-left">
-        <div class="audit-title-group">
-          <h4 class="audit-card-title">🚩 Backend Audit Queue</h4>
-          <span class="audit-count-pill ${count === 0 ? "is-zero" : ""}">${count} OPEN</span>
-        </div>
-        <span class="audit-launcher-sub">${subText}</span>
-      </div>
-      <button type="button" class="btn-open-audit-queue" onclick="event.stopPropagation(); openAuditQueueModal()">
-        ${count > 0 ? "Review ➔" : "Open ➔"}
-      </button>
-    </div>
-  `;
-
-  renderAuditQueueModalBody();
 }
 
 // ==========================================================================
