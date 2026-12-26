@@ -8,18 +8,86 @@ const customMockConfig = {
   orderMode: "mixed"
 };
 
-function getCustomMockPoolStats(subName, poolFilter = "all") {
+function buildCustomMockPoolIndex(poolFilter = "all") {
+  const index = new Map();
+  if (poolFilter === "starred") {
+    (state.userStarredQuestions || []).forEach((s) => {
+      const key = (s.subject || "General Studies").trim().toLowerCase();
+      let entry = index.get(key);
+      if (!entry) {
+        entry = { items: [], setIds: new Set() };
+        index.set(key, entry);
+      }
+      entry.items.push(s);
+      if (s.test_id) entry.setIds.add(String(s.test_id));
+    });
+  } else if (poolFilter === "mistakes") {
+    const nowMs = Date.now();
+    (state.userWeakQuestions || []).forEach((q) => {
+      if ((q.times_wrong || 0) <= 0 || (q.mastery_streak || 0) >= 4) return;
+      const qIdStr = String(q.question_id || q.question_data?.id || "");
+      if (!qIdStr || (!q.question_data && !state._questionHydrationCache.has(qIdStr))) return;
+      const key = (q.subject || "General Studies").trim().toLowerCase();
+      let entry = index.get(key);
+      if (!entry) {
+        entry = { items: [], dueCount: 0 };
+        index.set(key, entry);
+      }
+      entry.items.push(q);
+      if (!q.next_review_at || new Date(q.next_review_at).getTime() <= nowMs) {
+        entry.dueCount++;
+      }
+    });
+  }
+  return index;
+}
+
+function getCustomMockPoolStats(subName, poolFilter = "all", poolIndex = null) {
   const clean = (subName || "General Studies").trim().toLowerCase();
   if (poolFilter === "starred") {
-    const starredItems = (state.userStarredQuestions || []).filter(
-      (s) => (s.subject || "General Studies").trim().toLowerCase() === clean
-    );
-    const distinctSets = new Set(starredItems.map((s) => String(s.test_id || "")).filter(Boolean));
+    const entry = poolIndex?.get(clean);
+    const starredItems = entry
+      ? entry.items
+      : (state.userStarredQuestions || []).filter(
+          (s) => (s.subject || "General Studies").trim().toLowerCase() === clean
+        );
+    const setCount = entry
+      ? entry.setIds.size
+      : new Set(starredItems.map((s) => String(s.test_id || "")).filter(Boolean)).size;
     return {
       matchingSets: [],
       starredItems,
-      setCount: distinctSets.size,
+      setCount,
       totalQuestions: starredItems.length
+    };
+  }
+  if (poolFilter === "mistakes") {
+    const entry = poolIndex?.get(clean);
+    if (entry) {
+      return {
+        matchingSets: [],
+        mistakeItems: entry.items,
+        dueCount: entry.dueCount,
+        setCount: 0,
+        totalQuestions: entry.items.length
+      };
+    }
+    const nowMs = Date.now();
+    let dueCount = 0;
+    const mistakeItems = (state.userWeakQuestions || []).filter((q) => {
+      if ((q.times_wrong || 0) <= 0 || (q.mastery_streak || 0) >= 4) return false;
+      if ((q.subject || "General Studies").trim().toLowerCase() !== clean) return false;
+      const qIdStr = String(q.question_id || q.question_data?.id || "");
+      if (!qIdStr || (!q.question_data && !state._questionHydrationCache.has(qIdStr))) return false;
+      if (!q.next_review_at || new Date(q.next_review_at).getTime() <= nowMs) dueCount++;
+      return true;
+    });
+    return {
+      matchingSets: [],
+      mistakeItems,
+      dueCount,
+      setCount: 0,
+      totalQuestions: mistakeItems.length
     };
   }
   const allSets = state.catalogBySubjectMap.get(clean) || [];
@@ -108,6 +176,10 @@ function renderCustomMockModalBody() {
   if (!modal || modal.style.display === "none") return;
 
   const subjects = actions.getSortedCatalogSubjects();
+  const poolIndex =
+    customMockConfig.poolFilter === "starred" || customMockConfig.poolFilter === "mistakes"
+      ? buildCustomMockPoolIndex(customMockConfig.poolFilter)
+      : null;
 
   let selectedSubCount = 0;
   let totalTargetQs = 0;
@@ -115,7 +187,7 @@ function renderCustomMockModalBody() {
   const rowsHtml = subjects
     .map((subName) => {
       const safeSub = subName.replace(/'/g, "\\'");
-      const poolStats = getCustomMockPoolStats(subName, customMockConfig.poolFilter);
+      const poolStats = getCustomMockPoolStats(subName, customMockConfig.poolFilter, poolIndex);
       const isSelected = Boolean(customMockConfig.selectedSubjects[subName]);
       const chosenCount = customMockConfig.selectedSubjects[subName] || 25;
       const effectiveQs = Math.min(chosenCount, poolStats.totalQuestions);
@@ -129,13 +201,20 @@ function renderCustomMockModalBody() {
         .map((val) => `<option value="${val}" ${chosenCount === val ? "selected" : ""}>${val} Qs</option>`)
         .join("");
 
+      const subMetaText =
+        customMockConfig.poolFilter === "starred"
+          ? `${poolStats.totalQuestions} Starred Qs available`
+          : customMockConfig.poolFilter === "mistakes"
+            ? `${poolStats.totalQuestions} Active ${poolStats.totalQuestions === 1 ? "Mistake" : "Mistakes"}${poolStats.dueCount > 0 ? ` (${poolStats.dueCount} due)` : ""}`
+            : `${poolStats.setCount} Sets • ${poolStats.totalQuestions} Qs available`;
+
       return `
       <div class="custom-mock-sub-row ${isSelected ? "is-selected" : ""}">
         <div class="custom-mock-sub-left" onclick="toggleCustomMockSubject('${safeSub}')">
           <span class="custom-mock-check">${isSelected ? "✓" : ""}</span>
           <div class="custom-mock-sub-info">
             <span class="custom-mock-sub-title">${subName}</span>
-            <span class="custom-mock-sub-meta">${customMockConfig.poolFilter === "starred" ? `${poolStats.totalQuestions} Starred Qs available` : `${poolStats.setCount} Sets • ${poolStats.totalQuestions} Qs available`}</span>
+            <span class="custom-mock-sub-meta">${subMetaText}</span>
           </div>
         </div>
         <select class="custom-mock-q-select" ${!isSelected || poolStats.totalQuestions === 0 ? "disabled" : ""} onchange="updateCustomMockSubjectCount('${safeSub}', this.value)">
@@ -146,8 +225,9 @@ function renderCustomMockModalBody() {
     })
     .join("");
 
-  const durationMins = Math.max(5, Math.ceil(totalTargetQs * 0.6));
-  const minRequiredQs = customMockConfig.poolFilter === "starred" ? 4 : 5;
+  const minDuration = customMockConfig.poolFilter === "mistakes" ? 3 : 5;
+  const durationMins = Math.max(minDuration, Math.ceil(totalTargetQs * 0.6));
+  const minRequiredQs = customMockConfig.poolFilter === "mistakes" ? 1 : customMockConfig.poolFilter === "starred" ? 4 : 5;
   const canLaunch = selectedSubCount >= 1 && totalTargetQs >= minRequiredQs;
 
   let sheet = modal.querySelector(".custom-mock-sheet");
@@ -162,9 +242,11 @@ function renderCustomMockModalBody() {
   const footerHint =
     selectedSubCount === 0
       ? "Select 1+ subject"
-      : selectedSubCount === 1
-        ? "All-topics sectional mix"
-        : "Multi-subject full paper";
+      : customMockConfig.poolFilter === "mistakes"
+        ? "Due & Streak-0 prioritized"
+        : selectedSubCount === 1
+          ? "All-topics sectional mix"
+          : "Multi-subject full paper";
 
   sheet.innerHTML = `
     <div class="bottom-sheet-drag-handle hide-on-desktop" onclick="closeCustomMockModal()"></div>
@@ -178,16 +260,17 @@ function renderCustomMockModalBody() {
     <div class="custom-mock-controls">
       <div class="custom-mock-control-row">
         <span class="custom-mock-control-label">Question Pool:</span>
-        <div class="audit-filter-chips">
+        <div class="custom-mock-chips">
           <button type="button" class="yt-chip ${customMockConfig.poolFilter === "all" ? "active" : ""}" onclick="setCustomMockPoolFilter('all')">All Sets</button>
           <button type="button" class="yt-chip ${customMockConfig.poolFilter === "unattempted" ? "active" : ""}" onclick="setCustomMockPoolFilter('unattempted')">⚡ Unattempted</button>
           <button type="button" class="yt-chip ${customMockConfig.poolFilter === "attempted" ? "active" : ""}" onclick="setCustomMockPoolFilter('attempted')">🔄 Attempted</button>
           <button type="button" class="yt-chip ${customMockConfig.poolFilter === "starred" ? "active" : ""}" onclick="setCustomMockPoolFilter('starred')">⭐ Starred Only</button>
+          <button type="button" class="yt-chip ${customMockConfig.poolFilter === "mistakes" ? "active" : ""}" onclick="setCustomMockPoolFilter('mistakes')">🛡️ Mistakes Only</button>
         </div>
       </div>
       <div class="custom-mock-control-row">
         <span class="custom-mock-control-label">Paper Order:</span>
-        <div class="audit-filter-chips">
+        <div class="custom-mock-chips">
           <button type="button" class="yt-chip ${customMockConfig.orderMode === "mixed" ? "active" : ""}" onclick="setCustomMockOrderMode('mixed')">🔀 Mixed Shuffle</button>
           <button type="button" class="yt-chip ${customMockConfig.orderMode === "sections" ? "active" : ""}" onclick="setCustomMockOrderMode('sections')">📑 Subject Sections</button>
         </div>
@@ -236,6 +319,34 @@ function pickBalancedByTopic(items, limit, getTopicFn) {
   return shuffleArray(picked);
 }
 
+function pickPriorityMistakes(items, limit) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const nowMs = Date.now();
+  const dueFresh = [];
+  const dueLoop = [];
+  const upcomingFresh = [];
+  const upcomingLoop = [];
+
+  items.forEach((item) => {
+    const isDue = !item.next_review_at || new Date(item.next_review_at).getTime() <= nowMs;
+    const isFresh = (item.mastery_streak || 0) === 0;
+    if (isDue) {
+      if (isFresh) dueFresh.push(item);
+      else dueLoop.push(item);
+    } else {
+      if (isFresh) upcomingFresh.push(item);
+      else upcomingLoop.push(item);
+    }
+  });
+
+  return [
+    ...shuffleArray(dueFresh),
+    ...shuffleArray(dueLoop),
+    ...shuffleArray(upcomingFresh),
+    ...shuffleArray(upcomingLoop)
+  ].slice(0, limit);
+}
+
 export async function launchCustomMultiSubjectMock() {
   const launchBtn = document.getElementById("btnLaunchCustomMock");
   if (launchBtn) {
@@ -245,6 +356,10 @@ export async function launchCustomMultiSubjectMock() {
 
   try {
     const subjects = actions.getSortedCatalogSubjects();
+    const poolIndex =
+      customMockConfig.poolFilter === "starred" || customMockConfig.poolFilter === "mistakes"
+        ? buildCustomMockPoolIndex(customMockConfig.poolFilter)
+        : null;
 
     let compiledQuestions = [];
     const sectionsMeta = [];
@@ -256,7 +371,7 @@ export async function launchCustomMultiSubjectMock() {
       subjects.forEach((subName) => {
         if (!customMockConfig.selectedSubjects[subName]) return;
         const targetCount = customMockConfig.selectedSubjects[subName] || 25;
-        const poolStats = getCustomMockPoolStats(subName, "starred");
+        const poolStats = getCustomMockPoolStats(subName, "starred", poolIndex);
         if (!poolStats.starredItems?.length) return;
         const picked = pickBalancedByTopic(poolStats.starredItems, targetCount, (m) => m.topic);
         starredPlan.push({ subName, picked });
@@ -304,6 +419,49 @@ export async function launchCustomMultiSubjectMock() {
 
       if (compiledQuestions.length < 4) {
         throw new Error("Not enough valid starred questions found for this selection.");
+      }
+    } else if (customMockConfig.poolFilter === "mistakes") {
+      subjects.forEach((subName) => {
+        if (!customMockConfig.selectedSubjects[subName]) return;
+        const targetCount = customMockConfig.selectedSubjects[subName] || 25;
+        const poolStats = getCustomMockPoolStats(subName, "mistakes", poolIndex);
+        if (!poolStats.mistakeItems?.length) return;
+
+        const picked = pickPriorityMistakes(poolStats.mistakeItems, targetCount);
+        const subQuestions = [];
+        picked.forEach((item, i) => {
+          const qIdStr = String(item.question_id || item.question_data?.id || "");
+          if (!qIdStr || seenQIds.has(qIdStr)) return;
+          const qData = item.question_data || state._questionHydrationCache.get(qIdStr);
+          if (!qData) return;
+          seenQIds.add(qIdStr);
+          const opts = parseQuestionOptions(qData.options);
+          subQuestions.push({
+            qNum: i + 1,
+            id: qIdStr,
+            subject: subName,
+            topic: "",
+            testId: "",
+            testTitle: "",
+            content: qData.content,
+            options: opts,
+            correctAnswer: getNormalizedCorrectAnswerId(qData.correct_answer || qData.correctAnswer, opts),
+            explanation: qData.explanation
+          });
+        });
+
+        if (subQuestions.length > 0) {
+          sectionsMeta.push({
+            name: subName,
+            startIndex: compiledQuestions.length,
+            count: subQuestions.length
+          });
+          compiledQuestions = compiledQuestions.concat(subQuestions);
+        }
+      });
+
+      if (compiledQuestions.length < 1) {
+        throw new Error("Please select at least 1 subject with active mistakes.");
       }
     } else {
       const activeSelectedCount = subjects.filter((s) => Boolean(customMockConfig.selectedSubjects[s])).length;
@@ -459,20 +617,27 @@ export async function launchCustomMultiSubjectMock() {
     });
 
     const totalQs = compiledQuestions.length;
-    const durationMins = Math.max(5, Math.ceil(totalQs * 0.6));
+    const minDuration = customMockConfig.poolFilter === "mistakes" ? 3 : 5;
+    const durationMins = Math.max(minDuration, Math.ceil(totalQs * 0.6));
     const subSummary = sectionsMeta.map((s) => s.name).join(" • ");
     const mockTitle = isMultiSubject
       ? customMockConfig.poolFilter === "starred"
         ? `Starred Mock (${sectionsMeta.length} Subjects)`
-        : `Custom Mock (${sectionsMeta.length} Subjects)`
+        : customMockConfig.poolFilter === "mistakes"
+          ? `Mistake Mock (${sectionsMeta.length} Subjects)`
+          : `Custom Mock (${sectionsMeta.length} Subjects)`
       : customMockConfig.poolFilter === "starred"
         ? `${sectionsMeta[0].name} Starred Mock`
-        : `${sectionsMeta[0].name} Mixed Mock`;
+        : customMockConfig.poolFilter === "mistakes"
+          ? `${sectionsMeta[0].name} Mistake Mock`
+          : `${sectionsMeta[0].name} Mixed Mock`;
     const defaultSectionLabel = isMultiSubject
       ? isSectionsOrder
         ? sectionsMeta[0].name
         : "Mixed Multi-Subject"
-      : `${sectionsMeta[0].name} (All Topics)`;
+      : customMockConfig.poolFilter === "mistakes"
+        ? `${sectionsMeta[0].name} (Mistake Drill)`
+        : `${sectionsMeta[0].name} (All Topics)`;
 
     closeCustomMockModal();
     actions.setSprintTimerSetting(0);

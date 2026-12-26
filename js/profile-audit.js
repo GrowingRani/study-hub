@@ -1,6 +1,7 @@
 import { supabaseClient } from "./config.js";
 import { appStorage } from "./storage.js";
 import { escapeHtmlText, parseQuestionOptions, getNormalizedCorrectAnswerId } from "./utils.js";
+import { getSearchIconSvg } from "./icons.js";
 import { state, actions } from "./state.js";
 
 export const FLAG_REASONS = [
@@ -13,8 +14,11 @@ export const FLAG_REASONS = [
 let userFlaggedQuestions = [];
 let userFlaggedQuestionIdSet = new Set();
 let activeFlagTarget = null;
+let auditQueueSubjectFilter = "all";
 let auditQueueFilter = "all";
 let auditQueueSearchQuery = "";
+let isAuditSearchOpen = false;
+
 
 export function isQuestionFlagged(qId) {
   if (!qId) return false;
@@ -180,6 +184,7 @@ export async function removeQuestionFlag(questionId) {
   if (!state.currentCandidate?.roll_number || !questionId) return;
   const roll = state.currentCandidate.roll_number;
   const qIdStr = String(questionId);
+  const removedRecord = (userFlaggedQuestions || []).find((f) => String(f.question_id) === qIdStr);
 
   closeQuestionFlagSheet();
   userFlaggedQuestions = (userFlaggedQuestions || []).filter((f) => String(f.question_id) !== qIdStr);
@@ -187,13 +192,49 @@ export async function removeQuestionFlag(questionId) {
   appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
   syncFlagButtonsVisual(qIdStr, false);
   renderProfileFlaggedQueue();
-  actions.showSelectionToast("✓ Flag removed");
+
+  const undoFn = removedRecord
+    ? async () => {
+        userFlaggedQuestions = [
+          removedRecord,
+          ...(userFlaggedQuestions || []).filter((f) => String(f.question_id) !== qIdStr)
+        ];
+        userFlaggedQuestionIdSet.add(qIdStr);
+        appStorage.setJSON("cache_question_flags_" + roll, userFlaggedQuestions);
+        syncFlagButtonsVisual(qIdStr, true);
+        renderProfileFlaggedQueue();
+        actions.showSelectionToast("🚩 Flag restored");
+        try {
+          await supabaseClient
+            .from("question_flags")
+            .upsert({ ...removedRecord, student_roll: roll }, { onConflict: "student_roll,question_id" });
+        } catch (err) {
+          console.error("Flag undo sync failed:", err);
+        }
+      }
+    : null;
+
+  actions.showSelectionToast("✓ Flag marked resolved", undoFn);
 
   try {
     await supabaseClient.from("question_flags").delete().eq("student_roll", roll).eq("question_id", qIdStr);
   } catch (err) {
     console.error("Flag delete failed:", err);
   }
+}
+
+function getFilteredAuditItems() {
+  const allList = userFlaggedQuestions || [];
+  const subKey = (auditQueueSubjectFilter || "all").trim().toLowerCase();
+  const q = auditQueueSearchQuery.trim().toLowerCase();
+
+  return allList.filter((item) => {
+    const itemSub = (item.subject || "General Studies").trim().toLowerCase();
+    const matchesSub = subKey === "all" || itemSub === subKey;
+    const matchesReason = auditQueueFilter === "all" || item.reason === auditQueueFilter;
+    const hay = `${item.subject} ${item.topic} ${item.test_title} ${item.question_id} ${item.question_preview} ${item.note || ""}`.toLowerCase();
+    return matchesSub && matchesReason && (!q || hay.includes(q));
+  });
 }
 
 export function copyFlaggedGpsText(questionId) {
@@ -204,23 +245,37 @@ export function copyFlaggedGpsText(questionId) {
 }
 
 export function copyAllFlaggedQueue() {
-  if (!userFlaggedQuestions?.length) return;
-  const lines = userFlaggedQuestions
+  const isWsOpen = document.getElementById("viewAuditQueue")?.style.display === "flex";
+  const targetList = isWsOpen ? getFilteredAuditItems() : userFlaggedQuestions || [];
+  if (!targetList.length) return;
+
+  const lines = targetList
     .map(
       (item, i) =>
         `${i + 1}. ${item.subject} > ${item.topic} > ${item.test_title} (Q.${item.question_number}) | ${item.reason}${item.note ? " (" + item.note + ")" : ""} | ${item.question_preview}`
     )
     .join("\n");
-  actions.copyTextToClipboardSafe(lines, `📋 Copied all ${userFlaggedQuestions.length} flagged items`);
+
+  const isSubset = isWsOpen && targetList.length < (userFlaggedQuestions || []).length;
+  actions.copyTextToClipboardSafe(
+    lines,
+    isSubset ? `📋 Copied ${targetList.length} filtered items` : `📋 Copied all ${targetList.length} flagged items`
+  );
 }
 
 export async function verifyFlaggedQuestion(questionId) {
   const item = (userFlaggedQuestions || []).find((f) => String(f.question_id) === String(questionId));
   if (!item) return;
 
-  closeAuditQueueModal();
-  const numericTestId = Number(item.test_id);
+  if (isAuditSearchOpen) {
+    isAuditSearchOpen = false;
+    const defBar = document.getElementById("auditWsDefaultBar");
+    const searchBar = document.getElementById("auditWsSearchBar");
+    if (searchBar) searchBar.style.display = "none";
+    if (defBar) defBar.style.display = "flex";
+  }
 
+  const numericTestId = Number(item.test_id);
   if (numericTestId > 0) {
     return actions.launchPracticeMode(numericTestId, "read", item.question_id);
   }
@@ -266,70 +321,124 @@ export async function verifyFlaggedQuestion(questionId) {
   }
 }
 
+export function isAuditWorkspaceSearchOpen() {
+  return isAuditSearchOpen;
+}
+
+export function toggleAuditWsSearch(openState) {
+  isAuditSearchOpen = typeof openState === "boolean" ? openState : !isAuditSearchOpen;
+  const defBar = document.getElementById("auditWsDefaultBar");
+  const searchBar = document.getElementById("auditWsSearchBar");
+  const inp = document.getElementById("inputAuditWsSearchMob");
+
+  if (isAuditSearchOpen) {
+    if (defBar) defBar.style.display = "none";
+    if (searchBar) searchBar.style.display = "flex";
+    if (inp) {
+      inp.value = auditQueueSearchQuery;
+      setTimeout(() => inp.focus(), 40);
+    }
+  } else {
+    if (searchBar) searchBar.style.display = "none";
+    if (defBar) defBar.style.display = "flex";
+    if (inp) inp.value = "";
+    if (auditQueueSearchQuery) {
+      auditQueueSearchQuery = "";
+      renderAuditQueueWorkspace();
+    }
+  }
+}
+
+export function setAuditQueueSubjectFilter(subName) {
+  auditQueueSubjectFilter = subName || "all";
+  auditQueueFilter = "all";
+  renderAuditQueueWorkspace();
+}
+
 export function setAuditQueueFilter(reasonKey) {
   auditQueueFilter = reasonKey || "all";
-  renderAuditQueueModalBody();
+  renderAuditQueueWorkspace();
 }
 
 export function filterAuditQueueSearch(queryVal) {
   auditQueueSearchQuery = String(queryVal || "");
-  renderAuditQueueModalBody();
+  const clearBtn = document.getElementById("btnAuditWsDeskClear");
+  if (clearBtn) clearBtn.style.display = auditQueueSearchQuery.trim() ? "inline-flex" : "none";
+  renderAuditQueueWorkspace(true);
+}
+
+export function clearAuditWsDeskSearch() {
+  const inp = document.getElementById("inputAuditWsSearchDesk");
+  if (inp) {
+    inp.value = "";
+    inp.focus();
+  }
+  filterAuditQueueSearch("");
 }
 
 export function openAuditQueueModal() {
+  auditQueueSubjectFilter = "all";
   auditQueueFilter = "all";
   auditQueueSearchQuery = "";
+  isAuditSearchOpen = false;
 
-  let modal = document.getElementById("auditQueueModal");
-  if (!modal) {
-    modal = document.createElement("div");
-    modal.id = "auditQueueModal";
-    modal.className = "tcs-modal-overlay";
-    modal.style.zIndex = "3250";
-    modal.onclick = (e) => {
-      if (e.target === modal) closeAuditQueueModal();
-    };
-    document.body.appendChild(modal);
+  const defBar = document.getElementById("auditWsDefaultBar");
+  const searchBar = document.getElementById("auditWsSearchBar");
+  const mobInp = document.getElementById("inputAuditWsSearchMob");
+  if (searchBar) searchBar.style.display = "none";
+  if (defBar) defBar.style.display = "flex";
+  if (mobInp) mobInp.value = "";
+
+  actions.closeAllOverlaysAndPopups();
+  actions.renderViewDOM("viewAuditQueue");
+  if (history.state?.view !== "viewAuditQueue") {
+    history.pushState({ page: "audit-workspace", view: "viewAuditQueue" }, "", "#viewAuditQueue");
+  }
+  renderAuditQueueWorkspace();
+}
+
+export function closeAuditQueueModal(fromBackBtn = false) {
+  if (isAuditSearchOpen) {
+    toggleAuditWsSearch(false);
+  }
+  if (fromBackBtn && history.state?.view === "viewAuditQueue") {
+    history.back();
+    return;
+  }
+  actions.switchView("viewProfile", false);
+}
+
+function buildAuditFlagsListHtml(filtered, totalCount) {
+  if (!filtered.length) {
+    if (totalCount === 0) {
+      return `
+        <div class="notes-ws-empty">
+          <div class="notes-ws-empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+          </div>
+          <div class="notes-ws-empty-title">Queue Clean — Zero Pending Flags</div>
+          <div class="notes-ws-empty-sub">Tap 🚩 on any question while studying to bookmark it here for backend correction.</div>
+        </div>
+      `;
+    }
+    return `
+      <div class="notes-ws-empty">
+        <div class="notes-ws-empty-icon">${getSearchIconSvg(20)}</div>
+        <div class="notes-ws-empty-title">No matching flags</div>
+        <div class="notes-ws-empty-sub">Try clearing the search query or switching reason/subject filters.</div>
+      </div>
+    `;
   }
 
-  modal.style.setProperty("display", "flex", "important");
-  modal.style.pointerEvents = "auto";
-  renderAuditQueueModalBody();
-}
-
-export function closeAuditQueueModal() {
-  actions.toggleModalDOM("auditQueueModal", false);
-}
-
-function renderAuditQueueModalBody() {
-  const modal = document.getElementById("auditQueueModal");
-  if (!modal || modal.style.display === "none") return;
-
-  const allList = userFlaggedQuestions || [];
-  const q = auditQueueSearchQuery.trim().toLowerCase();
-  const filtered = allList.filter((item) => {
-    const matchesReason = auditQueueFilter === "all" || item.reason === auditQueueFilter;
-    const hay = `${item.subject} ${item.topic} ${item.test_title} ${item.question_preview} ${item.note || ""}`.toLowerCase();
-    return matchesReason && (!q || hay.includes(q));
-  });
-
-  const reasonChipsHtml = FLAG_REASONS.map((r) => {
-    const cnt = allList.filter((item) => item.reason === r).length;
-    if (cnt === 0) return "";
-    const shortName = r.split("/")[0].trim();
-    return `<button type="button" class="yt-chip ${auditQueueFilter === r ? "active" : ""}" onclick="setAuditQueueFilter('${r.replace(/'/g, "\\'")}')">${shortName} (${cnt})</button>`;
-  }).join("");
-
-  const listHtml =
-    filtered.length === 0
-      ? `<div style="text-align:center; padding:32px 16px; color:var(--text-muted); font-size:12.5px; font-weight:600;">${allList.length === 0 ? "✓ Zero pending flags. All questions clean!" : "No flagged questions match this filter."}</div>`
-      : filtered
-          .map(
-            (item) => `
-        <div class="audit-flag-item">
+  return `
+    <div class="audit-flags-list">
+      ${filtered
+        .map(
+          (item) => `
+        <article class="audit-flag-item">
           <div class="audit-flag-top">
             <span class="audit-reason-tag">🚩 ${escapeHtmlText(item.reason)}</span>
-            <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-muted); font-weight:700;">ID: ${escapeHtmlText(item.question_id)}</span>
+            <span class="audit-id-tag">ID: ${escapeHtmlText(item.question_id)}</span>
           </div>
           <div class="audit-gps-path">${escapeHtmlText(item.subject)} › ${escapeHtmlText(item.topic)} › ${escapeHtmlText(item.test_title)} • Q.${item.question_number}</div>
           <div class="audit-q-snippet">${escapeHtmlText(item.question_preview)}</div>
@@ -339,55 +448,205 @@ function renderAuditQueueModalBody() {
             <button type="button" class="btn-audit-copy" onclick="copyFlaggedGpsText('${item.question_id}')">📋 Copy</button>
             <button type="button" class="btn-audit-resolve" onclick="removeQuestionFlag('${item.question_id}')">✓ Resolved</button>
           </div>
-        </div>
+        </article>
       `
-          )
-          .join("");
+        )
+        .join("")}
+    </div>
+  `;
+}
 
-  let sheet = modal.querySelector(".audit-queue-sheet");
-  if (!sheet) {
-    modal.innerHTML = `<div class="audit-queue-sheet"></div>`;
-    sheet = modal.querySelector(".audit-queue-sheet");
+export function renderAuditQueueWorkspace(preserveSearchFocus = false) {
+  const viewEl = document.getElementById("viewAuditQueue");
+  const host = document.getElementById("auditWorkspaceContainer");
+  if (!viewEl || viewEl.style.display !== "flex" || !host) return;
+
+  const allList = userFlaggedQuestions || [];
+  const totalCount = allList.length;
+
+  // Build subject counts map
+  const subjectMap = new Map();
+  allList.forEach((item) => {
+    const sName = (item.subject || "General Studies").trim();
+    const sKey = sName.toLowerCase();
+    if (!subjectMap.has(sKey)) subjectMap.set(sKey, { name: sName, count: 0 });
+    subjectMap.get(sKey).count++;
+  });
+  const subjectEntries = Array.from(subjectMap.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+  );
+
+  // Guard stale filters after resolving items
+  if (
+    auditQueueSubjectFilter !== "all" &&
+    !subjectEntries.some((s) => s.name.toLowerCase() === auditQueueSubjectFilter.toLowerCase())
+  ) {
+    auditQueueSubjectFilter = "all";
   }
 
-  const existingInput = document.getElementById("inputAuditQueueSearch");
-  const hadFocus = document.activeElement === existingInput;
-  const cursorPos = existingInput ? existingInput.selectionStart : 0;
+  const subjectScoped =
+    auditQueueSubjectFilter === "all"
+      ? allList
+      : allList.filter(
+          (item) => (item.subject || "General Studies").trim().toLowerCase() === auditQueueSubjectFilter.toLowerCase()
+        );
 
-  sheet.innerHTML = `
-    <div class="bottom-sheet-drag-handle hide-on-desktop" onclick="closeAuditQueueModal()"></div>
-    <div class="audit-queue-header">
-      <div class="audit-title-group">
-        <h4 class="audit-card-title">🚩 Backend Audit Queue</h4>
-        <span class="audit-count-pill ${allList.length === 0 ? "is-zero" : ""}">${allList.length} OPEN</span>
-      </div>
-      <div style="display:flex; align-items:center; gap:8px;">
-        ${allList.length > 0 ? `<button type="button" class="btn-copy-all-flags" onclick="copyAllFlaggedQueue()">Copy All</button>` : ""}
-        <button type="button" class="btn-close-sheet" onclick="closeAuditQueueModal()">✕</button>
-      </div>
-    </div>
-    ${
-      allList.length > 0
-        ? `
-      <div class="audit-queue-controls">
-        <input type="text" id="inputAuditQueueSearch" class="audit-search-input" placeholder="Search subject, topic, set or question..." value="${escapeHtmlText(auditQueueSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterAuditQueueSearch(this.value)" />
-        <div class="audit-filter-chips">
-          <button type="button" class="yt-chip ${auditQueueFilter === "all" ? "active" : ""}" onclick="setAuditQueueFilter('all')">All (${allList.length})</button>
+  if (auditQueueFilter !== "all" && !subjectScoped.some((item) => item.reason === auditQueueFilter)) {
+    auditQueueFilter = "all";
+  }
+
+  const filtered = getFilteredAuditItems();
+
+  // Sync topbar subtitle & Copy button
+  const subEl = document.getElementById("auditWsSubtitle");
+  if (subEl) {
+    subEl.innerText =
+      totalCount === 0
+        ? "Zero pending flags"
+        : `${totalCount} Open ${totalCount === 1 ? "Flag" : "Flags"} • ${subjectEntries.length} ${subjectEntries.length === 1 ? "Subject" : "Subjects"}`;
+  }
+
+  const copyBtn = document.getElementById("btnAuditWsCopyAll");
+  if (copyBtn) {
+    if (filtered.length > 0) {
+      copyBtn.style.display = "inline-flex";
+      const isSubset = filtered.length < totalCount;
+      copyBtn.innerText = isSubset ? `Copy (${filtered.length})` : `Copy All (${totalCount})`;
+    } else {
+      copyBtn.style.display = "none";
+    }
+  }
+
+  // Fast in-place list update while typing in search (Zero focus/cursor flicker)
+  if (preserveSearchFocus && document.getElementById("auditWsListScroll")) {
+    const listScroll = document.getElementById("auditWsListScroll");
+    listScroll.innerHTML = buildAuditFlagsListHtml(filtered, totalCount);
+    const stageCount = document.getElementById("auditWsStageCount");
+    if (stageCount) stageCount.innerText = `${filtered.length} shown`;
+    return;
+  }
+
+  const prevListScroll = document.getElementById("auditWsListScroll")?.scrollTop || 0;
+  const searchSvg = getSearchIconSvg(14);
+  const allFlagSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`;
+
+  const railSubjectsHtml = subjectEntries
+    .map((s) => {
+      const mono = s.name.replace(/[^a-zA-Z0-9]/g, "").substring(0, 2).toUpperCase() || "GS";
+      const isAct = auditQueueSubjectFilter.toLowerCase() === s.name.toLowerCase();
+      const safeSub = s.name.replace(/'/g, "\\'");
+      return `
+        <button type="button" class="notes-rail-item ${isAct ? "active" : ""}" onclick="setAuditQueueSubjectFilter('${safeSub}')">
+          <span class="notes-rail-left">
+            <span class="notes-rail-mono">${mono}</span>
+            <span class="notes-rail-name">${escapeHtmlText(s.name)}</span>
+          </span>
+          <span class="notes-rail-count">${s.count}</span>
+        </button>
+      `;
+    })
+    .join("");
+
+  const mobileSubTabsHtml =
+    subjectEntries.length > 0
+      ? `
+        <div class="notes-ws-sub-tabs hide-on-desktop">
+          <button type="button" class="notes-sub-tab ${auditQueueSubjectFilter === "all" ? "active" : ""}" onclick="setAuditQueueSubjectFilter('all')">
+            <span>All</span><span class="notes-tab-count">${totalCount}</span>
+          </button>
+          ${subjectEntries
+            .map((s) => {
+              const isAct = auditQueueSubjectFilter.toLowerCase() === s.name.toLowerCase();
+              const safeSub = s.name.replace(/'/g, "\\'");
+              return `<button type="button" class="notes-sub-tab ${isAct ? "active" : ""}" onclick="setAuditQueueSubjectFilter('${safeSub}')"><span>${escapeHtmlText(s.name)}</span><span class="notes-tab-count">${s.count}</span></button>`;
+            })
+            .join("")}
+        </div>
+      `
+      : "";
+
+  const activeReasons = FLAG_REASONS.map((r) => ({
+    reason: r,
+    shortName: r.split("/")[0].trim(),
+    cnt: subjectScoped.filter((item) => item.reason === r).length
+  })).filter((x) => x.cnt > 0);
+
+  const reasonChipsHtml =
+    activeReasons.length > 1
+      ? `
+        <div class="notes-ws-subfilters audit-ws-subfilters">
+          <div class="notes-ws-chip-row">
+            <button type="button" class="notes-micro-chip ${auditQueueFilter === "all" ? "active" : ""}" onclick="setAuditQueueFilter('all')">All <span class="micro-cnt">${subjectScoped.length}</span></button>
+            ${activeReasons
+              .map(
+                (x) =>
+                  `<button type="button" class="notes-micro-chip ${auditQueueFilter === x.reason ? "active" : ""}" onclick="setAuditQueueFilter('${x.reason.replace(/'/g, "\\'")}')">${escapeHtmlText(x.shortName)} <span class="micro-cnt">${x.cnt}</span></button>`
+              )
+              .join("")}
+          </div>
+        </div>
+      `
+      : "";
+
+  const stageTitle = auditQueueSubjectFilter === "all" ? "All Flagged Questions" : auditQueueSubjectFilter;
+  const hasSubfilters = activeReasons.length > 1;
+
+  host.innerHTML = `
+    <div class="notes-ws-layout audit-ws-layout">
+      <aside class="notes-ws-rail hide-on-mobile">
+        <div class="notes-ws-rail-section">
+          <button type="button" class="notes-rail-item ${auditQueueSubjectFilter === "all" ? "active" : ""}" onclick="setAuditQueueSubjectFilter('all')">
+            <span class="notes-rail-left">
+              <span class="notes-rail-icon">${allFlagSvg}</span>
+              <span class="notes-rail-name">All Open Flags</span>
+            </span>
+            <span class="notes-rail-count">${totalCount}</span>
+          </button>
+        </div>
+        ${
+          subjectEntries.length > 0
+            ? `
+          <div class="notes-ws-rail-divider">SUBJECTS (${subjectEntries.length})</div>
+          <div class="notes-ws-rail-list">${railSubjectsHtml}</div>
+        `
+            : ""
+        }
+      </aside>
+
+      <section class="notes-ws-stage audit-ws-stage">
+        <div class="notes-ws-stage-head hide-on-mobile">
+          <div class="notes-ws-stage-title-wrap">
+            <h3 class="notes-ws-stage-title">${escapeHtmlText(stageTitle)}</h3>
+            <span class="notes-ws-stage-count" id="auditWsStageCount">${filtered.length} shown</span>
+          </div>
+          ${
+            totalCount > 0
+              ? `
+            <div class="yt-filter-search-pill notes-ws-desk-search">
+              ${searchSvg}
+              <input type="text" id="inputAuditWsSearchDesk" class="yt-filter-search-input" placeholder="Search topic, set, ID or text..." value="${escapeHtmlText(auditQueueSearchQuery)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="filterAuditQueueSearch(this.value)" />
+              <button type="button" class="btn-yt-filter-clear" id="btnAuditWsDeskClear" style="display:${auditQueueSearchQuery.trim() ? "inline-flex" : "none"};" onclick="clearAuditWsDeskSearch()" title="Clear Search">✕</button>
+            </div>
+          `
+              : ""
+          }
+        </div>
+
+        <div class="notes-ws-filters-dock ${!hasSubfilters ? "is-subfilters-empty" : ""}">
+          ${mobileSubTabsHtml}
           ${reasonChipsHtml}
         </div>
-      </div>
-    `
-        : ""
-    }
-    <div class="audit-flags-list">${listHtml}</div>
+
+        <div class="notes-ws-list-scroll audit-ws-list-scroll" id="auditWsListScroll">
+          ${buildAuditFlagsListHtml(filtered, totalCount)}
+        </div>
+      </section>
+    </div>
   `;
 
-  if (hadFocus) {
-    const newInp = document.getElementById("inputAuditQueueSearch");
-    if (newInp) {
-      newInp.focus();
-      newInp.setSelectionRange(cursorPos, cursorPos);
-    }
+  if (prevListScroll > 0) {
+    const newScroll = document.getElementById("auditWsListScroll");
+    if (newScroll) newScroll.scrollTop = prevListScroll;
   }
 }
 
@@ -435,7 +694,7 @@ export function renderProfileFlaggedQueue() {
     </div>
   `;
 
-  renderAuditQueueModalBody();
+  renderAuditQueueWorkspace();
 }
 
 // Global inline-handler bindings
@@ -447,7 +706,10 @@ window.removeQuestionFlag = removeQuestionFlag;
 window.copyFlaggedGpsText = copyFlaggedGpsText;
 window.copyAllFlaggedQueue = copyAllFlaggedQueue;
 window.verifyFlaggedQuestion = verifyFlaggedQuestion;
+window.setAuditQueueSubjectFilter = setAuditQueueSubjectFilter;
 window.setAuditQueueFilter = setAuditQueueFilter;
 window.filterAuditQueueSearch = filterAuditQueueSearch;
+window.clearAuditWsDeskSearch = clearAuditWsDeskSearch;
+window.toggleAuditWsSearch = toggleAuditWsSearch;
 window.openAuditQueueModal = openAuditQueueModal;
 window.closeAuditQueueModal = closeAuditQueueModal;

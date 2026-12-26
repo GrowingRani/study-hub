@@ -20,9 +20,12 @@ import {
   isQuestionFlagged,
   openQuestionFlagSheet,
   closeQuestionFlagSheet,
-  closeAuditQueueModal,
+  isAuditWorkspaceSearchOpen,
+  toggleAuditWsSearch,
+  renderAuditQueueWorkspace,
   renderProfileFlaggedQueue
 } from "./js/profile-audit.js";
+
 import {
   isNotesWorkspaceSearchOpen,
   getQuestionNote,
@@ -1211,7 +1214,6 @@ const OVERLAYS = [
     { id: 'stageSortBottomSheetOverlay', action: closeStageSortSheet },
     { id: 'questionFlagBottomSheetOverlay', action: closeQuestionFlagSheet },
     { id: 'questionNoteBottomSheetOverlay', action: closeQuestionNoteSheet },
-    { id: 'auditQueueModal', action: closeAuditQueueModal },
     { id: 'customMockModal', action: closeCustomMockModal }
   ];
 
@@ -1236,11 +1238,10 @@ const OVERLAYS = [
 }
 
 function renderViewDOM(viewId) {
-  ["viewLogin", "viewDashboard", "viewLibrary", "viewExam", "viewSolutions", "viewAnalytics", "viewPractice", "viewProfile", "viewNotes"].forEach(id => {
+  ["viewLogin", "viewDashboard", "viewLibrary", "viewExam", "viewSolutions", "viewAnalytics", "viewPractice", "viewProfile", "viewNotes", "viewAuditQueue"].forEach(id => {
     const el = document.getElementById(id); 
     if (el) el.style.display = (id === viewId) ? "flex" : "none";
   });
-
 
   const isMobile = window.innerWidth <= 768;
   document.body.classList.toggle("mobile-playlist-active", viewId === "viewDashboard" && isMobilePlaylistStageOpen && isMobile);
@@ -1381,6 +1382,13 @@ window.addEventListener("popstate", function(e) {
     return;
   }
 
+  if (currentActiveView === 'viewAuditQueue' && isAuditWorkspaceSearchOpen()) {
+    toggleAuditWsSearch(false);
+    history.pushState({ page: 'audit-workspace', view: 'viewAuditQueue' }, '', '#viewAuditQueue');
+    return;
+  }
+
+
   if (currentActiveView === 'viewSolutions') {
     closeExamAndReload();
     return;
@@ -1411,10 +1419,13 @@ window.addEventListener("popstate", function(e) {
         renderTopicSets();
       } else if (e.state.view === 'viewNotes') {
         renderMyNotesWorkspace();
+      } else if (e.state.view === 'viewAuditQueue') {
+        renderAuditQueueWorkspace();
       }
       return;
     }
   }
+
 
 
   if (currentActiveView === 'viewLibrary') {
@@ -1456,7 +1467,8 @@ window.addEventListener("popstate", function(e) {
     return;
   }
 
-  if (e.state && e.state.view) {
+    if (e.state && e.state.view) {
+    renderViewDOM(e.state.view);
     if (e.state.view === 'viewDashboard') {
       isMobilePlaylistStageOpen = Boolean(e.state.page === 'playlist-detail' && window.innerWidth <= 768);
       if (isMobilePlaylistStageOpen && e.state.playlistId) {
@@ -1471,11 +1483,12 @@ window.addEventListener("popstate", function(e) {
       renderProfileFlaggedQueue();
     } else if (e.state.view === 'viewNotes') {
       renderMyNotesWorkspace();
+    } else if (e.state.view === 'viewAuditQueue') {
+      renderAuditQueueWorkspace();
     }
-    renderViewDOM(e.state.view);
     return;
-
   }
+
 
   if (['viewLibrary', 'viewAnalytics', 'viewProfile'].includes(currentActiveView)) {
     renderViewDOM('viewDashboard');
@@ -1712,8 +1725,8 @@ function setupMobileFilterSwipeGestures() {
 }
 
 function initBottomSheetSwipeDismiss() {
-  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .audit-queue-sheet, .tcs-side-panel";
-  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header, .audit-queue-header";
+  const SHEET_SELECTOR = ".mission-briefing-sheet, #practiceModeSwitcherSheet, .playlist-bottom-sheet, .custom-mock-sheet, .tcs-side-panel";
+  const HANDLE_SELECTOR = ".bottom-sheet-drag-handle, .sheet-grab-bar, #paletteGrabHandle, .briefing-header, .bottom-sheet-header, .sheet-header-row, .custom-mock-header";
   let activeCtx = null;
   let startX = 0, startY = 0, startTime = 0, currentDy = 0;
   let gestureState = null; // null | "drag" | "ignore"
@@ -1752,11 +1765,7 @@ function initBottomSheetSwipeDismiss() {
       if (!modal || modal.style.display === "none") return null;
       return { sheet, closeFn: closeCustomMockModal };
     }
-        if (sheet.classList.contains("audit-queue-sheet")) {
-      const modal = document.getElementById("auditQueueModal");
-      if (!modal || modal.style.display === "none") return null;
-      return { sheet, closeFn: closeAuditQueueModal };
-    }
+
     if (sheet.classList.contains("tcs-side-panel")) {
       if (!sheet.classList.contains("open")) return null;
       return {

@@ -145,6 +145,7 @@ export async function fetchTestQuestionsPayload(testId) {
       const opts = parseQuestionOptions(q.options);
       return {
         qNum: item.question_number,
+        origQNum: item.question_number,
         id: q.id,
         subject: testSubject,
         topic: testTopic,

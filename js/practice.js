@@ -228,7 +228,7 @@ export async function launchPracticeMode(testId, mode, focusQuestionId = null, i
 function getPracticeSubsetFilterMeta(filterKey) {
   if (SOLUTIONS_FILTER_META[filterKey]) return SOLUTIONS_FILTER_META[filterKey];
   if (filterKey === "last_weak") return { label: "Last Weak", icon: DRILL_FILTER_SVGS.target, tone: "is-weak" };
-  if (filterKey === "remaining") return { label: "Remaining", icon: DRILL_FILTER_SVGS.target, tone: "is-weak" };
+  if (filterKey === "remaining") return { label: "To Fix", icon: DRILL_FILTER_SVGS.target, tone: "is-weak" };
   return { label: "Starred", icon: DRILL_FILTER_SVGS.starred, tone: "is-starred" };
 }
 
@@ -348,7 +348,7 @@ export function startQuizRemainingDrill(targetMode = "quiz") {
   state.practiceQuestions = nextList;
   state.activePracticeSubset = {
     filter: "remaining",
-    label: "Remaining",
+    label: "To Fix",
     totalCount,
     returnReadFilter,
     returnView: state.activePracticeSubset?.returnView || null,
@@ -358,9 +358,8 @@ export function startQuizRemainingDrill(targetMode = "quiz") {
   const subEl = document.getElementById("practiceMetaSub");
   if (subEl) {
     const prefix = (state.practiceBaseMetaSub || subEl.innerText || "Practice").split("•")[0].trim();
-    subEl.innerText = `${prefix} • Remaining (${nextList.length} of ${totalCount})`;
+    subEl.innerText = `${prefix} • To Fix (${nextList.length} of ${totalCount})`;
   }
-
   if (history.state?.page !== "practice-subset") {
     history.pushState({ page: "practice-subset", view: "viewPractice", filter: "remaining" }, "", "#practice_subset");
   }
@@ -492,16 +491,41 @@ function renderReadUI() {
   }
 
   if (state.pendingVerifyQuestionId) {
-    const targetQid = state.pendingVerifyQuestionId;
+    const targetQid = String(state.pendingVerifyQuestionId);
     state.pendingVerifyQuestionId = null;
-    requestAnimationFrame(() => {
-      const targetCard = container.querySelector(`.btn-flag-q[data-flag-qid="${targetQid}"]`)?.closest(".solution-card");
-      if (targetCard) {
-        targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    const flagBtn = Array.from(container.querySelectorAll(".btn-flag-q")).find(
+      (btn) => btn.getAttribute("data-flag-qid") === targetQid
+    );
+    const targetCard = flagBtn?.closest(".solution-card");
+    if (targetCard) {
+      container.classList.add("is-verify-scrolling");
+      requestAnimationFrame(() => {
+        void container.offsetHeight;
+        const containerRect = container.getBoundingClientRect();
+        const cardRect = targetCard.getBoundingClientRect();
+        const targetTop =
+          container.scrollTop +
+          (cardRect.top - containerRect.top) -
+          Math.max(12, (container.clientHeight - cardRect.height) / 2);
+
+        container.scrollTop = Math.max(0, targetTop);
         targetCard.classList.add("verify-target-highlight");
-        setTimeout(() => targetCard.classList.remove("verify-target-highlight"), 2200);
-      }
-    });
+
+        requestAnimationFrame(() => {
+          const cRect2 = container.getBoundingClientRect();
+          const tRect2 = targetCard.getBoundingClientRect();
+          const drift = tRect2.top - cRect2.top;
+          if (drift < 0 || drift > container.clientHeight - 80) {
+            const fixedTop =
+              container.scrollTop + drift - Math.max(12, (container.clientHeight - tRect2.height) / 2);
+            container.scrollTop = Math.max(0, fixedTop);
+          }
+          container.classList.remove("is-verify-scrolling");
+        });
+
+        setTimeout(() => targetCard.classList.remove("verify-target-highlight"), 2400);
+      });
+    }
   }
 }
 
@@ -653,10 +677,14 @@ function renderQuizUI() {
           wrCount + unattCount > 0 && wrCount + unattCount < totalQ
             ? `
           <div class="quiz-remaining-bar">
-            <span class="quiz-remaining-text">🎯 <strong>${wrCount + unattCount}</strong> left (${[wrCount ? `${wrCount}W` : "", unattCount ? `${unattCount}S` : ""].filter(Boolean).join(" · ")})</span>
+            <div class="quiz-remaining-info">
+              <span class="quiz-remaining-icon" aria-hidden="true">${DRILL_FILTER_SVGS.target}</span>
+              <span class="quiz-remaining-text"><strong>${wrCount + unattCount} to Fix</strong></span>
+              <span class="quiz-remaining-meta">${[wrCount ? `<span class="rd-w">${wrCount}W</span>` : "", unattCount ? `<span class="rd-s">${unattCount}S</span>` : ""].filter(Boolean).join(`<span class="rd-dot"> · </span>`)}</span>
+            </div>
             <div class="quiz-remaining-actions">
-              <button type="button" class="btn-read-drill drill-quiz" onclick="startQuizRemainingDrill('quiz')" title="Drill only the ${wrCount + unattCount} remaining questions in Quiz">${getModeSvg("quiz", 12)}<span>Drill Quiz</span></button>
-              <button type="button" class="btn-read-drill drill-fc" onclick="startQuizRemainingDrill('flashcards')" title="Drill only the ${wrCount + unattCount} remaining questions as Flashcards">${getModeSvg("flashcards", 12)}<span>Cards</span></button>
+              <button type="button" class="btn-read-drill drill-quiz" onclick="startQuizRemainingDrill('quiz')" title="Retry only these ${wrCount + unattCount} questions in Quiz">${getModeSvg("quiz", 12)}<span>Quiz</span></button>
+              <button type="button" class="btn-read-drill drill-fc" onclick="startQuizRemainingDrill('flashcards')" title="Review only these ${wrCount + unattCount} questions as Flashcards">${getModeSvg("flashcards", 12)}<span>Cards</span></button>
             </div>
           </div>
         `
@@ -1024,35 +1052,51 @@ function renderFlashcardCardDOM() {
   container.innerHTML = "";
 
   if (!state.flashcardDeck.length) {
+    const totalDeckSize = (state.practiceQuestions || []).length;
     const firstTryCount = flashcardCleanMasteredIdSet.size;
+    const missedCount = (state.practiceQuestions || []).filter(
+      (q) => q?.id && flashcardMissedIdSet.has(String(q.id))
+    ).length;
+    const isRetryPass = flashcardOriginalCount < totalDeckSize;
+    const canRetryMissed = missedCount > 0 && (missedCount < flashcardOriginalCount || isRetryPass);
+
     const cleanStarIds = Array.from(flashcardCleanMasteredIdSet).filter((id) => actions.isQuestionStarred(id));
     const unstarBtnLabel =
       firstTryCount === flashcardOriginalCount
-        ? `✨ Unstar Mastered (${cleanStarIds.length})`
-        : `✨ Unstar First-Try (${cleanStarIds.length})`;
+        ? `Unstar (${cleanStarIds.length})`
+        : `Unstar 1st-Try (${cleanStarIds.length})`;
     const unstarBarHtml =
       cleanStarIds.length > 0
-        ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:9px 12px; margin-bottom:18px; border-radius:9px; background:var(--warning-bg-subtle); border:1px solid var(--warning-border); text-align:left;">
-           <span style="font-size:11.5px; font-weight:700; color:var(--text-main);">⭐ <strong>${cleanStarIds.length}</strong> starred recalled on 1st try</span>
-           <button type="button" onclick="triggerFlashcardUnstarMastered()" title="Unstar only questions mastered on first try without hitting Forgot/Hard" style="height:28px; padding:0 11px; border-radius:6px; border:1px solid var(--success-border); background:var(--success-bg-subtle); color:var(--success-dark); font-size:11px; font-weight:800; cursor:pointer; white-space:nowrap;">${unstarBtnLabel}</button>
-         </div>`
+        ? `<div class="fc-unstar-strip">
+             <span class="fc-unstar-text">⭐ <strong>${cleanStarIds.length}</strong> starred recalled on 1st try</span>
+             <button type="button" class="btn-fc-unstar" onclick="triggerFlashcardUnstarMastered()" title="Unstar questions recalled on 1st try without hitting Forgot/Hard">${unstarBtnLabel}</button>
+           </div>`
         : "";
-    const subsetDoneActions = state.activePracticeSubset
-      ? `<button type="button" class="btn-secondary" style="height: 38px; padding: 0 16px; font-size: 12.5px;" onclick="exitPracticeSubsetDrill('read')">← Back to ${state.activePracticeSubset.returnView === "viewSolutions" ? "Solutions" : "Read"}</button>
-         <button type="button" class="btn-secondary" style="height: 38px; padding: 0 16px; font-size: 12.5px;" onclick="exitPracticeSubsetDrill('flashcards')">Full Set (${state.activePracticeSubset.totalCount})</button>`
-      : "";
+
+    const restartLabel = isRetryPass ? `↺ All ${totalDeckSize}` : "↺ Restart";
+    const primaryActionHtml = canRetryMissed
+      ? `<button type="button" class="btn-primary fc-done-btn" onclick="retryMissedFlashcards()">
+           <span>Retry ${missedCount} Missed</span>
+         </button>`
+      : `<button type="button" class="btn-primary fc-done-btn" onclick="switchFlashcardDoneToQuiz()">
+           ${getModeSvg("quiz", 14)}<span>Test in Quiz</span>
+         </button>`;
+
     container.innerHTML = `
       ${buildPracticeSubsetBannerHtml("is-fc-width")}
-      <div class="practice-loader-card" style="padding: 36px 22px; animation: modalFadeIn 0.3s ease-out;">
-        <div style="font-size: 46px; margin-bottom: 10px;">🏆</div>
-        <h3 style="font-size: 18px; font-weight: 800; color: var(--tcs-blue-header); margin-bottom: 6px;">Deck Fully Conquered!</h3>
-        <p style="font-size: 12.5px; color: var(--text-muted); margin-bottom: 18px; line-height: 1.5;">All ${flashcardOriginalCount} questions verified in active memory${flashcardOriginalCount > 0 ? ` • First-try recall: <strong style="color:var(--success-dark); font-family:var(--font-mono);">${firstTryCount}/${flashcardOriginalCount}</strong>` : ""}.</p>
+      <div class="practice-loader-card fc-complete-card">
+        <div class="fc-complete-trophy">🏆</div>
+        <h3 class="fc-complete-title">Deck Conquered!</h3>
+        <div class="fc-complete-stats">
+          <span class="fc-stat-pill is-pass">1st Try <strong>${firstTryCount}/${flashcardOriginalCount}</strong></span>
+          ${missedCount > 0 ? `<span class="fc-stat-pill is-miss">Missed <strong>${missedCount}</strong></span>` : `<span class="fc-stat-pill is-clean">100% Recall</span>`}
+        </div>
         ${unstarBarHtml}
-        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:8px;">
-          <button type="button" class="btn-primary" style="height: 38px; padding: 0 20px; font-size: 12.5px;" onclick="resetFlashcardDeck()">
-            <span>↺ Restart Deck</span>
+        <div class="fc-complete-actions">
+          <button type="button" class="btn-secondary fc-done-btn" onclick="resetFlashcardDeck()">
+            <span>${restartLabel}</span>
           </button>
-          ${subsetDoneActions}
+          ${primaryActionHtml}
         </div>
       </div>
     `;
@@ -1336,6 +1380,7 @@ export function setPracticeMode(modeKey, opts = {}) {
   };
 
   updatePracticeModeHeader(modeTitles[targetMode] || "Practice", targetMode);
+  const hasVerifyTarget = Boolean(targetMode === "read" && state.pendingVerifyQuestionId);
 
   if (targetMode === "read") {
     localReadState = { filter: opts.readFilter || "all" };
@@ -1355,7 +1400,9 @@ export function setPracticeMode(modeKey, opts = {}) {
     renderFlashcardCardDOM();
   }
   syncPracticeModeSwitcherBadge();
-  scrollToTopOfPractice();
+  if (!hasVerifyTarget) {
+    scrollToTopOfPractice();
+  }
 }
 
 export function resetFlashcardDeck() {
@@ -1367,6 +1414,32 @@ export function resetFlashcardDeck() {
   isFlashcardFlipped = false;
   renderFlashcardCardDOM();
 }
+
+export function retryMissedFlashcards() {
+  const missedList = (state.practiceQuestions || []).filter(
+    (q) => q?.id && flashcardMissedIdSet.has(String(q.id))
+  );
+  if (!missedList.length) return resetFlashcardDeck();
+  state.flashcardDeck = state.isShuffleEnabled ? shuffleArray(missedList) : [...missedList];
+  flashcardOriginalCount = state.flashcardDeck.length;
+  flashcardMasteredCount = 0;
+  flashcardMissedIdSet.clear();
+  flashcardCleanMasteredIdSet.clear();
+  isFlashcardFlipped = false;
+  renderFlashcardCardDOM();
+}
+
+export function switchFlashcardDoneToQuiz() {
+  if (!state.practiceQuestions?.length) return;
+  if (state.isShuffleEnabled) {
+    state.practiceQuestions = reindexPracticeQuestions(state.practiceQuestions, true);
+  }
+  if (state.currentPracticeContext?.type === "test" && state.currentPracticeContext.id > 0 && !state.activePracticeSubset) {
+    actions.recordSetHistory(state.currentPracticeContext.id, "quiz");
+  }
+  setPracticeMode("quiz", { preserveSubset: true });
+}
+
 
 function getPracticeSwitcherContext() {
   const ctxType = state.currentPracticeContext?.type;
@@ -1977,6 +2050,8 @@ window.handleFlashcardGrading = handleFlashcardGrading;
 window.triggerFlashcardUnstarMastered = triggerFlashcardUnstarMastered;
 window.setPracticeMode = setPracticeMode;
 window.resetFlashcardDeck = resetFlashcardDeck;
+window.retryMissedFlashcards = retryMissedFlashcards;
+window.switchFlashcardDoneToQuiz = switchFlashcardDoneToQuiz;
 window.setModeSwitcherScope = setModeSwitcherScope;
 window.openSolutionsModeSwitcher = openSolutionsModeSwitcher;
 window.openPracticeModeSwitcher = openPracticeModeSwitcher;
